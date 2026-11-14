@@ -12,7 +12,7 @@
 ![Runs](https://img.shields.io/badge/Runs-100%25_Local-success)
 ![Embedding](https://img.shields.io/badge/Embedding-BGE--small--zh--v1.5-orange)
 ![LLM](https://img.shields.io/badge/LLM-Qwen3--4B_%7C_DeepSeek-orange)
-![UI](https://img.shields.io/badge/UI-Streamlit-FF4B4B?logo=streamlit&logoColor=white)
+![UI](https://img.shields.io/badge/UI-React_%2B_Vite_%7C_Streamlit-61DAFB?logo=react&logoColor=black)
 ![Docker](https://img.shields.io/badge/Docker-compose_up_--build-2496ED?logo=docker&logoColor=white)
 ![API](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
 ![eval-gate](https://github.com/TheSKY-3/maotai-annual-report-rag/actions/workflows/eval-gate.yml/badge.svg)
@@ -142,6 +142,19 @@
 - **折旧/摊销核对资产类别**：固定资产、使用权资产、投资性房地产等各有
   "累计折旧/本期增加/计提"，强制核对表头资产类别，防止跨类别取数。
 
+### 💾 会话持久化与历史对话（刷新不丢）
+
+对话不再只存在浏览器内存里：后端为每个浏览器会话（匿名 cookie，**无需登录**）
+维护一个会话库，**刷新页面、关掉重开都能找回之前的问答**。侧边栏「历史对话」
+列出多条会话，可新建、切换、删除；每条会话的问答与出处完整落库：
+
+<div align="center">
+<img src="docs/screenshots/history_full.png" width="720" alt="历史对话侧栏与持久化会话"/>
+</div>
+
+存储走 `ConversationStore` 接口（当前 SQLite 实现，`src/conversations.py`），
+后续换 Redis 等实现不动调用方；问答核心保持无状态，不影响冻结评测。
+
 ## 系统架构
 
 *先查资料，再回答：离线建库做一次，在线问答每次提问。下图为当前架构（GitHub
@@ -176,8 +189,9 @@ flowchart TB
 docker compose up --build
 ```
 
-- 网页界面：http://localhost:8501 （首次启动自动下载年报并建索引，约 3-5 分钟）
+- 网页界面：http://localhost:8501 （Streamlit 版，首次启动自动下载年报并建索引，约 3-5 分钟）
 - API 文档：http://localhost:8000/docs
+- 注：当前 Docker 镜像内置 Streamlit 界面；**React 界面**用方式二源码构建后由 FastAPI 单端口交付（http://localhost:8000）。
 - （可选）云端生成：在项目根目录建 `.env` 写入 `DEEPSEEK_API_KEY=sk-…`，
   或启动后直接在网页**侧边栏粘贴自己的 Key**。不配 Key 也可配合
   本地 Ollama 使用（需自行安装并映射模型目录进容器）。
@@ -200,9 +214,11 @@ python scripts/download_data.py
 python scripts/extract_text.py
 python scripts/build_index.py
 
-# 3. 启动问答界面（侧边栏粘贴 DeepSeek Key 即云端问答；
-#    或选本地 Ollama qwen3:4b 完全离线）
-python -m streamlit run src/app.py
+# 3. 启动 React 网页（推荐）：构建前端后由 FastAPI 单端口交付
+cd web && npm install && npm run build && cd ..
+uvicorn src.api:app --port 8000        # 网页 http://localhost:8000
+#    侧边栏粘贴 DeepSeek Key 即云端问答；或选本地 Ollama qwen3:4b 完全离线
+#    （备选）Streamlit 界面：python -m streamlit run src/app.py → http://localhost:8501
 
 # 4. 语境增强索引（可选，推荐：hit@5 76% 修正口径，需 DeepSeek Key，约 3 元）
 python scripts/build_contextual_chunks.py
@@ -429,6 +445,10 @@ python scripts/stat_significance.py \
 - 130 条非拒答答案的 369 个指标数字：**90.2% 定位成功**（333/369）；22 处歧义整组
   高亮；36 处不猜不框（答案单位与页面声明无法互证、或数字不在出处页）。
 - 纯附加层：不改检索与生成，留出 hit@5 77.33% 与 CI 门禁 86% 不变。
+
+<div align="center">
+<img src="docs/screenshots/citation_crop.png" width="720" alt="坐标级引用：答案数字被红框定位到年报原文页"/>
+</div>
 
 复现：`scripts/make_citation_crops.py`（零 API）；逐数字明细
 `results/citation_crops.json`。
