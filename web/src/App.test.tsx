@@ -72,6 +72,44 @@ const DONE_META = {
 }
 
 describe('App 问答主流程', () => {
+  it('把这次同业问答的数字、结论和公开出处复制到 Excel', async () => {
+    const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const reportUrls = [
+      'https://pdf.dfcfw.com/pdf/H2_AN202504251662335463_1.pdf#page=7',
+      'https://pdf.dfcfw.com/pdf/H2_AN202604301821851584_1.pdf#page=7',
+    ]
+    const conclusion = '五粮液的营业收入降幅更大。'
+    const meta = {
+      ...DONE_META, answer: conclusion, route: 'peer_comparison', sources: [],
+      comparison: {
+        years: [2024, 2025], conclusion,
+        rows: [{ company_code: '000858', company_name: '五粮液', metric: '营业收入', yoy_pct: '-54.55',
+          cells: [
+            { year: 2024, page: 7, amount_yuan: '89175178322.70', public_source_url: reportUrls[0] },
+            { year: 2025, page: 7, amount_yuan: '40528509770.23', public_source_url: reportUrls[1] },
+          ] }],
+      },
+    }
+    stubStream([`event: done\ndata: {"meta":${JSON.stringify(meta)}}\n\n`])
+    try {
+      render(<App />)
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: '对比茅台和五粮液营收同比' } })
+      fireEvent.click(screen.getByRole('button', { name: '发送' }))
+      const button = await screen.findByRole('button', { name: '复制问答到 Excel' })
+      fireEvent.click(button)
+      expect(await screen.findByRole('alert')).toHaveTextContent('复制失败')
+      fireEvent.click(button)
+      expect(await screen.findByRole('status')).toHaveTextContent('已复制')
+      expect(writeText).toHaveBeenLastCalledWith([
+        ['公司', '指标', '2024 年（亿元）', '2025 年（亿元）', '同比', '2024 年年报出处', '2025 年年报出处', '结论'],
+        ['五粮液', '营业收入', '891.75', '405.29', '-54.55%', ...reportUrls, conclusion],
+      ].map(row => row.join('\t')).join('\n'))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('流式渲染答案并给出出处坐标图', async () => {
     stubStream([
       'event: delta\ndata: {"text":"合计为68"}\n\n',
@@ -396,13 +434,13 @@ describe('App 追问建议', () => {
 })
 
 describe('App 语料封面与出处胶囊', () => {
-  it('空态显示语料说明与语料统计', async () => {
+  it('空态显示年报范围和提问示例', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => READY }))
     render(<App />)
     await act(async () => {})
-    expect(screen.getByText('语料说明')).toBeInTheDocument()
-    expect(screen.getByText('1,778')).toBeInTheDocument()
-    expect(screen.getByText('15/15')).toBeInTheDocument()
+    expect(screen.getByText('怎么提问')).toBeInTheDocument()
+    expect(screen.getByText(/五粮液 2024–2025 年报/)).toBeInTheDocument()
+    expect(screen.getByText(/提问时写明公司和报告年份/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /① 2024年茅台营业总收入/ }))
       .toBeInTheDocument()
     vi.unstubAllGlobals()

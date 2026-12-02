@@ -28,6 +28,9 @@ def test_complete_root_reports_nothing(tmp_path):
         _touch(tmp_path, f"data/extracted_tables_plus/{y}/page_001.txt")
     _touch(tmp_path, "data/index/contextual.npz")
     _touch(tmp_path, "data/chunks/contextual.jsonl")
+    assert pd.missing_artifacts(tmp_path) == ["pdfs"]
+    for y in (2024, 2025):
+        _touch(tmp_path, f"data/raw_pdfs/wuliangye_{y}.pdf")
     assert pd.missing_artifacts(tmp_path) == []
 
 
@@ -59,6 +62,8 @@ def test_ensure_complete_root_is_noop(tmp_path):
         _touch(tmp_path, f"data/raw_pdfs/moutai_{y}.pdf")
         _touch(tmp_path, f"data/extracted/{y}/page_001.txt")
         _touch(tmp_path, f"data/extracted_tables_plus/{y}/page_001.txt")
+    for y in (2024, 2025):
+        _touch(tmp_path, f"data/raw_pdfs/wuliangye_{y}.pdf")
     calls = []
     assert pd.ensure(tmp_path, run=lambda c: calls.append(c),
                      download_model=lambda d: calls.append(d)) == []
@@ -103,6 +108,8 @@ def test_ensure_falls_back_to_offline_seed(tmp_path, monkeypatch):
         _touch(seed, f"data/raw_pdfs/moutai_{y}.pdf")
         _touch(seed, f"data/extracted/{y}/page_001.txt")
         _touch(seed, f"data/extracted_tables_plus/{y}/page_001.txt")
+    for y in (2024, 2025):
+        _touch(seed, f"data/raw_pdfs/wuliangye_{y}.pdf")
 
     def boom(cmd):
         raise ConnectionError("network down")
@@ -114,6 +121,7 @@ def test_ensure_falls_back_to_offline_seed(tmp_path, monkeypatch):
     assert done == ["model", "pdfs", "extracted", "tables_plus"]
     assert (tmp_path / "data/models/bge-small-zh-v1.5/model.safetensors").is_file()
     assert (tmp_path / "data/raw_pdfs/moutai_2024.pdf").is_file()
+    assert (tmp_path / "data/raw_pdfs/wuliangye_2025.pdf").is_file()
 
 
 def test_ensure_without_seed_re_raises(tmp_path):

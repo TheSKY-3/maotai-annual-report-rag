@@ -26,7 +26,6 @@ import uuid
 from dataclasses import asdict
 from datetime import datetime, timezone
 from decimal import Decimal
-from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -36,19 +35,19 @@ from openai import OpenAI
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from src import cite_locate, cost, usage
+from src import cite_locate, cost, peer_compare, usage
 from src.config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, GEN_MODEL,
                         OLLAMA_BASE_URL, PROJECT, YEARS)
 from src.pipeline import get_search, index_status
 from src.ask import answer_auto, answer_auto_stream
 from src.followups import gen_followups
 from src.conversations import SqliteConversationStore
+from src.peer_reports import COMPARISON_DATA, MOUTAI_CODE
 
 app = FastAPI(
-    title="茅台财报 RAG API",
+    title="财报 RAG API",
     version="1.0.0",
-    description="把贵州茅台 2022–2025 年报（556 页）变成可提问的资料库："
-                "答案必附原文页码出处，查不到就明说。",
+    description="支持贵州茅台 2022–2025 年报和五粮液 2024–2025 年报问答，附原文出处。",
 )
 app.add_middleware(
     CORSMiddleware,
@@ -60,7 +59,7 @@ app.add_middleware(
 _search_fn = None
 
 _PEER_REPORT_DIR = PROJECT / "data" / "raw_pdfs"
-_PEER_REVENUE = json.loads(Path(__file__).with_name("peer_revenue.json").read_text(encoding="utf-8"))
+_PEER_REVENUE = COMPARISON_DATA
 _PEER_REPORTS = {
     f"{company['company_code']}-{year}": report
     for company in _PEER_REVENUE["companies"]
@@ -179,12 +178,35 @@ class Source(BaseModel):
     score: float
     snippet: str
     direct: bool = Field(default=False, description="页码直达命中（不经精排）")
+    company_code: str = MOUTAI_CODE
+    report_url: str | None = None
 
 
 class Step(BaseModel):
     tool: str
     args: dict
     n_hits: int
+
+
+class ComparisonCell(BaseModel):
+    year: int
+    page: int
+    amount_yuan: str
+    public_source_url: str
+
+
+class ComparisonRow(BaseModel):
+    company_code: str
+    company_name: str
+    metric: str
+    cells: list[ComparisonCell]
+    yoy_pct: str | None
+
+
+class PeerComparison(BaseModel):
+    years: list[int]
+    rows: list[ComparisonRow]
+    conclusion: str
 
 
 class AskResponse(BaseModel):
@@ -196,7 +218,8 @@ class AskResponse(BaseModel):
     sources: list[Source]
     model: str
     route: str = Field(default="direct",
-                       description="回答路径：direct=直通检索，agent=工具调用循环")
+                       description="回答路径：direct=直通检索，agent=工具调用循环，peer_comparison=同业指标对比")
+    comparison: PeerComparison | None = None
     steps: list[Step] = Field(
         default=[], description="agent 路径的工具调用轨迹")
     structured: bool = Field(
@@ -375,8 +398,8 @@ def ready() -> JSONResponse:
 
 
 def _yoy_pct(cells: list[dict]) -> str:
-    previous, current = (Decimal(cell["amount_yuan"]) for cell in cells)
-    return f"{(current / previous - 1) * 100:.2f}"
+    previous, current = (cell["amount_yuan"] for cell in cells)
+    return f"{peer_compare.yoy_percent(previous, current):.2f}"
 
 
 def _cash_flow_breakdown(lines: list[dict], sales_receipts: list[dict], cash_flow: list[dict]) -> dict | None:
@@ -437,12 +460,14 @@ def compare_revenue() -> dict:
                 source_url = app.url_path_for("peer_revenue_report", report_id=report_id)
             # 营收和经营现金流净额取自主要会计数据表。
             source = {"year": year, "page": report["page"],
-                      "source_url": f"{source_url}#page={report['page']}"}
-            revenue.append({**source, "amount_yuan": report["amount_yuan"]})
-            cash_flow.append({**source, "amount_yuan": report["operating_cash_flow_yuan"]})
-            receipts = report["sales_receipts"]
-            sales_receipts.append({**receipts, "year": year,
-                                   "source_url": f"{source_url}#page={receipts['page']}"})
+                      "source_url": f"{source_url}#page={report['page']}",
+                      "public_source_url": f"{report['url']}#page={report['page']}"}
+            revenue.append({**source, "amount_yuan": peer_compare.report_amount(report, "amount_yuan")[0]})
+            cash_flow.append({**source, "amount_yuan": peer_compare.report_amount(report, "operating_cash_flow_yuan")[0]})
+            receipts, page = peer_compare.report_amount(report, "sales_receipts")
+            sales_receipts.append({"amount_yuan": receipts, "page": page, "year": year,
+                                   "source_url": f"{source_url}#page={page}",
+                                   "public_source_url": f"{report['url']}#page={page}"})
             if year == years[-1]:
                 note = report["cash_flow_note"]
                 cash_flow_note = {**note, "year": year, "source_url": f"{source_url}#page={note['page']}"}
@@ -465,6 +490,17 @@ def peer_revenue_report(report_id: str) -> FileResponse:
     if not path.is_file():
         raise HTTPException(404, "本地年报文件不存在")
     return FileResponse(path, media_type="application/pdf")
+
+
+def _link_report_sources(meta: dict) -> None:
+    for source in meta.get("sources", []):
+        report_id = f"{source.get('company_code', MOUTAI_CODE)}-{source['year']}"
+        report = _PEER_REPORTS.get(report_id)
+        if report is not None and (_PEER_REPORT_DIR / report["filename"]).is_file():
+            path = app.url_path_for("peer_revenue_report", report_id=report_id)
+            source["report_url"] = f"{path}#page={source['page']}"
+        elif report is not None:
+            source["report_url"] = f"{report['url']}#page={source['page']}"
 
 
 @app.get("/cite_crop")
@@ -504,8 +540,9 @@ def ask(req: AskRequest, _=Depends(_guard),
                 history=[m.model_dump() for m in req.history],
                 force_agent=req.agent,
             )
+            _link_report_sources(meta)
             # 追问建议也算这次请求的开销，必须在 collect 块内生成
-            if not meta.get("refused"):
+            if not meta.get("refused") and meta.get("route") != peer_compare.ROUTE:
                 fus = gen_followups(client, model, req.question, meta["answer"])
     except Exception as e:  # noqa: BLE001
         _log_ask(request_id=request_id, status=502, started=started,
@@ -586,8 +623,9 @@ def ask_stream(req: AskRequest, request: Request = None,
                         break
                     if ev.get("type") == "done":
                         meta = dict(ev.get("meta") or {})
+                        _link_report_sources(meta)
                         fus = []
-                        if not meta.get("refused"):
+                        if not meta.get("refused") and meta.get("route") != peer_compare.ROUTE:
                             # 走线程池不堵事件循环；context 被复制，用量仍记进本桶
                             fus = await run_in_threadpool(
                                 gen_followups, client, model, req.question,

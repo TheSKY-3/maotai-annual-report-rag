@@ -21,10 +21,12 @@ import sys
 from openai import BadRequestError, OpenAI
 
 from src import claims as structured_claims
-from src import metric_tools, numeric, report_scope, usage
+from src import metric_tools, numeric, peer_compare, report_scope, usage
 from src.config import GEN_MODEL, OLLAMA_BASE_URL, RETRY_TOP_K, TOP_K, YEARS
 from src.hybrid import detect_years
 from src.pipeline import get_page_reader, get_search
+from src.peer_reports import (MOUTAI_CODE, WULIANGYE_CODE, WULIANGYE_YEARS,
+                              mentioned_companies, search_wuliangye)
 
 PROMPT_TEMPLATE = """你是贵州茅台年报问答助手。请仅根据下面的年报片段回答问题。
 
@@ -197,12 +199,43 @@ def structured_enabled() -> bool:
     return os.environ.get("RAG_STRUCTURED", "1") != "0"
 
 
+_ANNUAL_REVENUE = re.compile(
+    r"(?:请问\s*)?(20\d{2})\s*年(?:度)?\s*(?:的\s*)?(?:营业收入|营收)"
+    r"\s*(?:是\s*)?多少[？?。\s]*"
+)
+
+
+def _moutai_revenue_evidence(question: str, selected_year: int | None) -> list[dict]:
+    """单年营收题用指标目录定位，再从该年报页读原始财务表行。"""
+    query = re.sub(r"(?:贵州)?茅台(?:酒股份有限公司)?|(?<!\d)600519(?!\d)", "", question)
+    match = _ANNUAL_REVENUE.fullmatch(query.strip())
+    if not match:
+        return []
+    year = int(match[1])
+    if selected_year is not None and year != selected_year:
+        return []
+    for hit in metric_tools.lookup_metric("营业收入", year):
+        page = hit["page"]
+        text = structured_claims.page_map().get(f"{year}年报 P{page}", "")
+        row = re.search(r"(?m)^营业收入[^\S\n]+[\d,]+\.\d{2}[^\n]*", text)
+        if row:
+            heading = f"贵州茅台 {year} 年主要会计数据（单位：元，本年金额在第一列）"
+            return [dict(hit, text=f"{heading}\n{row[0].strip()}", direct=True)]
+    return []
+
+
 def _structured_answer(client: OpenAI, search_fn, standalone: str,
                        model: str, skw: dict
                        ) -> tuple[structured_claims.StructuredAnswer, list[dict]]:
     """检索 + 结构化生成；拒答时扩检索重试一次（与 E6 语义对齐）。"""
-    hits = search_fn(standalone, top_k=TOP_K, **skw)
-    hits = hits + structured_claims.adjacent_page_hits(hits)
+    is_wuliangye = WULIANGYE_CODE in mentioned_companies(standalone)
+    direct = [] if is_wuliangye else _moutai_revenue_evidence(standalone, skw.get("year"))
+    hits = direct or search_fn(standalone, top_k=TOP_K, **skw)
+    if not hits and is_wuliangye:
+        return structured_claims.StructuredAnswer(
+            refused=True, text="根据五粮液年报内容无法回答该问题。"), []
+    if not direct:
+        hits = hits + structured_claims.adjacent_page_hits(hits)
     ev = structured_claims.build_evidence(hits)
     pages = structured_claims.page_map()
     ans = structured_claims.generate(client, model, standalone, ev, pages=pages)
@@ -359,7 +392,9 @@ def _meta(question: str, standalone: str, text: str, hits: list[dict],
             {"year": h["year"], "page": h["page"],
              "score": round(float(h["score"]), 4),
              "snippet": h["text"][:200],
-             "direct": bool(h.get("direct"))}
+             "direct": bool(h.get("direct")),
+             "company_code": h.get("company_code", MOUTAI_CODE),
+             "report_url": h.get("report_url")}
             for h in hits
         ],
         "hits": hits,
@@ -630,19 +665,83 @@ def _agent_loop(client: OpenAI, search_fn, page_fn, standalone: str,
     return _grounding_fix(client, model, final_text, pool), pool[:12], steps
 
 
+def _report_question(client, model: str, history: list[dict], question: str) -> tuple[str, set[str]]:
+    companies = mentioned_companies(question)
+    if len(companies) > 1:
+        return question, companies
+    standalone = rewrite_followup(client, model, history, question)
+    if companies and companies != mentioned_companies(standalone):
+        return question, companies
+    if not companies and history:
+        for message in reversed(history):
+            if message["role"] == "user":
+                companies = mentioned_companies(message["content"])
+                break
+    companies = companies or mentioned_companies(standalone)
+    if companies == {WULIANGYE_CODE} and WULIANGYE_CODE not in mentioned_companies(standalone):
+        standalone = f"五粮液 {standalone}"
+    if companies == {MOUTAI_CODE} and WULIANGYE_CODE in mentioned_companies(standalone):
+        standalone = question
+    return standalone, companies
+
+
+def _answer_wuliangye(client, question: str, standalone: str, model: str,
+                      selected_year: int | None) -> dict:
+    requested = detect_years(standalone)
+    if selected_year is not None and requested and requested != [selected_year]:
+        return _meta(question, standalone,
+                     f"无法回答：当前筛选为 {selected_year} 年，请调整年份筛选后再提问。", [])
+    years = [selected_year] if selected_year is not None else requested
+    years = years or [max(WULIANGYE_YEARS)]
+    missing = [str(year) for year in years if year not in WULIANGYE_YEARS]
+    if missing:
+        return _meta(question, standalone,
+                     f"无法回答：当前五粮液年报库缺少 {'、'.join(missing)} 年报告。", [])
+
+    def search(query, top_k=TOP_K):
+        # 每个请求年份各取证据，避免会计表的比较列挤掉另一份年报。
+        results = [search_wuliangye(query, year=year, top_k=top_k // len(years))
+                   for year in years]
+        return [hit for hits in results for hit in hits] if all(results) else []
+
+    ans, hits = _structured_answer(client, search, standalone, model, {})
+    return _structured_meta(question, standalone, ans, hits)
+
+
+def _answer_peer_comparison(question: str, standalone: str, selected_year: int | None) -> dict:
+    try:
+        text, hits, comparison = peer_compare.compare_question(standalone, selected_year)
+    except ValueError as error:
+        return _meta(question, standalone, f"无法回答：{error}", [], peer_compare.ROUTE)
+
+    meta = _meta(question, standalone, text, hits, peer_compare.ROUTE)
+    meta["comparison"] = comparison
+    names = {company["company_code"]: company["company_name"]
+             for company in peer_compare.COMPARISON_DATA["companies"]}
+    meta["citations"] = [f"{names[hit['company_code']]} {hit['year']}年报 P{hit['page']}" for hit in hits]
+    return meta
+
+
 def answer_auto(client: OpenAI, search_fn, question: str, model: str,
                 search_kwargs: dict | None = None,
                 history: list[dict] | None = None,
-                force_agent: bool = False) -> dict:
+                force_agent: bool = False,
+                *,
+                resolved_question: tuple[str, set[str]] | None = None) -> dict:
     """路由入口：跨年对比/页码直达题走 agent 工具循环，其余走直通管线。
 
     answer_question / answer_with_meta 的行为不变（评测与旧调用兼容）；
     API、界面与 --router 评测走本入口。追问先改写成独立问题再路由
     （“那2023年呢”改写后才看得出年份）。
     """
-    standalone = rewrite_followup(client, model, history or [], question)
-    search_fn = _scoped_search(search_fn, standalone)
+    standalone, companies = resolved_question or _report_question(client, model, history or [], question)
     skw = search_kwargs or {}
+    if companies == {WULIANGYE_CODE}:
+        return _answer_wuliangye(client, question, standalone, model, skw.get("year"))
+    if len(companies) > 1:
+        return _answer_peer_comparison(question, standalone, skw.get("year"))
+
+    search_fn = _scoped_search(search_fn, standalone)
     if force_agent or needs_agent(standalone):
         locked_year = skw.get("year")
         page_fn = get_page_reader()
@@ -675,10 +774,12 @@ def answer_auto_stream(client: OpenAI, search_fn, question: str, model: str,
     agent 路径按工具轮次推送 status、最终答案整段返回——工具循环行为与
     评测过的 _agent_loop 完全一致，不为流式改动它（改了就得重新评测）。
     """
-    if structured_enabled():
-        yield {"type": "status", "label": "检索并核对证据中…"}
+    resolved = _report_question(client, model, history or [], question)
+    if structured_enabled() or WULIANGYE_CODE in resolved[1]:
+        label = "查询两家公司的年报指标…" if len(resolved[1]) > 1 else "检索并核对证据中…"
+        yield {"type": "status", "label": label}
         meta = answer_auto(client, search_fn, question, model, search_kwargs,
-                           history, force_agent)
+                           history, force_agent, resolved_question=resolved)
         yield {"type": "status",
                "label": f"已核对 {len(meta.get('citations') or [])} 处出处"}
         yield {"type": "delta", "text": meta["answer"]}
@@ -717,7 +818,7 @@ def answer_auto_stream(client: OpenAI, search_fn, question: str, model: str,
                     yield emit("delta", text=d)
         return "".join(collected)
 
-    standalone = rewrite_followup(client, model, history or [], question)
+    standalone, _ = resolved
     search_fn = _scoped_search(search_fn, standalone)
 
     # ---- agent 路径：轮次状态 + 整段答案 ----

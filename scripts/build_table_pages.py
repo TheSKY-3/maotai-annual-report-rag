@@ -117,7 +117,7 @@ def rebuild_page(page) -> tuple[str, int]:
 
 def main() -> None:
     t0 = time.time()
-    pdfs = sorted(RAW_DIR.glob("*.pdf"))
+    pdfs = sorted(RAW_DIR.glob("moutai_*.pdf"))
     if not pdfs:
         raise SystemExit("未找到 PDF，先运行 scripts/download_data.py")
     for pdf in pdfs:

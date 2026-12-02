@@ -118,7 +118,9 @@
 
 ### 🔀 双年报对比模式
 
-页面上方可以对照贵州茅台和五粮液的营业收入与经营现金流，点金额或说明即可查看年报对应页。选这两个指标的原因和实现方法见[同业对比开发记录](docs/同业对比开发记录.md)。
+页面上方可以对照贵州茅台和五粮液的营业收入与经营现金流，点金额或说明即可查看年报对应页。问答也支持逐家公司查五粮液 2024、2025 年报，例如“2025 年五粮液的直销模式有哪些？”，答案附原文页链接。[同业对比开发记录](docs/同业对比开发记录.md)
+
+在 React 网页的「对话问答」里，可以直接问「对比茅台和五粮液 2025 年的营收和经营现金流，分别哪项降得更多？」系统用两家公司 2024、2025 年报已核对的数据按元计算同比。回答下方的「复制问答到 Excel」会把本次比较的数字、同比、结论和原文链接一起复制。
 
 同一问题在两份年报里并排回答，看变化不用来回切换文件：
 
@@ -191,7 +193,7 @@ flowchart TB
 docker compose up --build
 ```
 
-- 网页界面：http://localhost:8501 （Streamlit 版，首次启动自动下载年报并建索引，约 3-5 分钟）
+- 网页界面：http://localhost:8501 （Streamlit 版，首次启动自动补齐年报和嵌入模型）
 - API 文档：http://localhost:8000/docs
 - 注：当前 Docker 镜像内置 Streamlit 界面；**React 界面**用方式二源码构建后由 FastAPI 单端口交付（http://localhost:8000）。
 - （可选）云端生成：在项目根目录建 `.env` 写入 `DEEPSEEK_API_KEY=sk-…`，
@@ -205,31 +207,26 @@ docker compose up --build
 python -m venv .venv && .venv\Scripts\activate
 pip install -r requirements.txt
 
-# 注：语境增强索引已随仓库分发（data/chunks/contextual.jsonl +
-#     data/index/contextual.npz，共 5.5MB）——克隆后即可直接问答与复现
-#     评测；想从头重建再执行下面第 1-2 步（需下载约 30MB 年报 PDF）
+# 1. 补齐年报 PDF 和本地嵌入模型。茅台索引随仓库分发，五粮液按需从 PDF 建索引
+python scripts/prepare_data.py
 
-# 1. 下载 4 份年报（巨潮资讯网公开文件，约 30MB）
-python scripts/download_data.py
-
-# 2. 提取文本 + 建索引
-python scripts/extract_text.py
-python scripts/build_index.py
-
-# 3. 启动 React 网页（推荐）：构建前端后由 FastAPI 单端口交付
+# 2. 构建并启动 React 网页
 cd web && npm install && npm run build && cd ..
 uvicorn src.api:app --port 8000        # 网页 http://localhost:8000
 #    侧边栏粘贴 DeepSeek Key 即云端问答；或选本地 Ollama qwen3:4b 完全离线
 #    （备选）Streamlit 界面：python -m streamlit run src/app.py → http://localhost:8501
 
-# 4. 语境增强索引（可选，推荐：hit@5 76% 修正口径，需 DeepSeek Key，约 3 元）
+# 3. 重建茅台语境增强索引（可选，需 DeepSeek Key，约 3 元）
+python scripts/build_index.py
 python scripts/build_contextual_chunks.py
 
-# 5. 复现评测
+# 4. 复现茅台单库时期的评测
 python scripts/ci_retrieval_gate.py                    # 检索层·生产管线（应显示 hit@5 86%，低于 84% 报错）
 python scripts/evaluate_retrieval.py                   # 检索层·E1 基线对照（历史实验口径 30%）
 python scripts/evaluate_answers.py --name final_local  # 答案层（本地模型）
 ```
+
+历史评测包含把五粮液问题当成库外问题的用例。五粮液接入后的问答验收见 [开发记录](docs/同业对比开发记录.md#第八步-让问答能查五粮液年报)。
 
 ### 也可以做成 API 服务
 

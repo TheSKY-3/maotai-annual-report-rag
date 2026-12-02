@@ -1,15 +1,16 @@
-"""从巨潮资讯网下载贵州茅台年报（公开披露文件）。
+"""下载贵州茅台和五粮液公开披露的年度报告。
 
 用法: 在项目根目录运行  python scripts/download_data.py
-输出: data/raw_pdfs/moutai_{年份}.pdf
-说明: 下载地址来自 cninfo 公告接口，若失效请到 cninfo.com.cn
-      搜索 600519 重新获取"年度报告"（中文完整版，非摘要/英文版）。
+输出: data/raw_pdfs/{moutai,wuliangye}_{年份}.pdf
 """
+import json
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 import urllib.request
 
-BASE_URL = "http://static.cninfo.com.cn/"
+BASE_URL = "https://static.cninfo.com.cn/"
 RAW_DIR = Path("data/raw_pdfs")
+REPORT_CATALOG = Path(__file__).resolve().parents[1] / "src" / "peer_revenue.json"
 
 # 年份 -> (公告标题, adjunctUrl)，均为巨潮"中文完整版年报"
 REPORTS = {
@@ -20,23 +21,42 @@ REPORTS = {
 }
 
 
-def download(year: int, title: str, adjunct: str) -> None:
+def peer_reports() -> list[tuple[str, str, str]]:
+    catalog = json.loads(REPORT_CATALOG.read_text(encoding="utf-8"))
+    return [(report["filename"], f"五粮液{year}年年度报告", report["url"])
+            for company in catalog["companies"] if company["company_code"] == "000858"
+            for year, report in company["reports"].items()]
+
+
+def download(filename: str, title: str, url: str) -> None:
     RAW_DIR.mkdir(parents=True, exist_ok=True)
-    dest = RAW_DIR / f"moutai_{year}.pdf"
-    if dest.exists() and dest.stat().st_size > 100_000:
-        print(f"{dest.name} 已存在，跳过")
-        return
-    url = BASE_URL + adjunct
+    dest = RAW_DIR / filename
+    if dest.is_file() and dest.stat().st_size > 100_000:
+        with dest.open("rb") as existing:
+            if existing.read(5) == b"%PDF-":
+                print(f"{dest.name} 已存在，跳过")
+                return
     print(f"下载 {title} ...")
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    data = urllib.request.urlopen(req, timeout=300).read()
-    if not data.startswith(b"%PDF"):
+    with urllib.request.urlopen(req, timeout=300) as response:
+        data = response.read()
+    if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-1024:]:
         raise SystemExit(f"{url} 返回的不是 PDF，接口可能已变更")
-    dest.write_bytes(data)
+    pending = None
+    try:
+        with NamedTemporaryFile(dir=RAW_DIR, delete=False) as temp:
+            pending = Path(temp.name)
+            temp.write(data)
+        pending.replace(dest)
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
     print(f"  -> {dest.name} ({len(data) / 1e6:.1f} MB)")
 
 
 if __name__ == "__main__":
     for year, (title, adjunct) in sorted(REPORTS.items()):
-        download(year, title, adjunct)
+        download(f"moutai_{year}.pdf", title, BASE_URL + adjunct)
+    for filename, title, url in peer_reports():
+        download(filename, title, url)
     print("全部完成")

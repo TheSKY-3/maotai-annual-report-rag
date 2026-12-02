@@ -12,6 +12,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+if __package__:
+    from .download_data import peer_reports
+else:
+    from download_data import peer_reports
+
 PROJECT = Path(__file__).resolve().parent.parent
 YEARS = (2022, 2023, 2024, 2025)
 MODEL_REL = "data/models/bge-small-zh-v1.5"
@@ -23,8 +28,9 @@ def missing_artifacts(root: Path) -> list[str]:
     missing = []
     if not (root / MODEL_REL / "model.safetensors").is_file():
         missing.append("model")
-    if not all((root / "data" / "raw_pdfs" / f"moutai_{y}.pdf").is_file()
-               for y in YEARS):
+    pdf_names = [f"moutai_{year}.pdf" for year in YEARS]
+    pdf_names.extend(filename for filename, _, _ in peer_reports())
+    if not all((root / "data" / "raw_pdfs" / filename).is_file() for filename in pdf_names):
         missing.append("pdfs")
     if not all((root / "data" / "extracted" / str(y) / "page_001.txt").is_file()
                for y in YEARS):

@@ -179,7 +179,9 @@ def page_crop(year: int, page: int, numbers: list[str], out_dir) -> Path | None:
 
 
 def crop_for_source(hit: dict, spec: dict, out_dir) -> Path | None:
-    """界面出处面板：只对被引页渲染高亮，避免每页都开 PDF。"""
+    """界面出处面板：为已引用的茅台年报页渲染高亮。"""
+    if hit.get("company_code", "600519") != "600519":
+        return None
     if not spec["numbers"] or (hit["year"], hit["page"]) not in set(spec["pages"]):
         return None
     return page_crop(hit["year"], hit["page"], spec["numbers"], out_dir)

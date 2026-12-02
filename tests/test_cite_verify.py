@@ -52,6 +52,8 @@ def test_crop_for_source_only_on_cited_page(tmp_path):
     spec = {"numbers": ["680.93"], "pages": [(2024, 26)]}
     hit = {"year": 2024, "page": 26}
     assert cite_locate.crop_for_source(hit, spec, tmp_path) is not None
+    assert cite_locate.crop_for_source({**hit, "company_code": "000858"}, spec,
+                                       tmp_path) is None
     assert cite_locate.crop_for_source({"year": 2024, "page": 25}, spec,
                                        tmp_path) is None
 

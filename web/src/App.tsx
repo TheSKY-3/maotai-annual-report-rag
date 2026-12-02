@@ -7,6 +7,7 @@ import {
 } from './api'
 import AnswerText from './components/AnswerText'
 import CompareView from './components/CompareView'
+import ExcelCopy from './components/ExcelCopy'
 import Sidebar, { type Backend, type Mode } from './components/Sidebar'
 import SourceCard from './components/SourceCard'
 
@@ -25,8 +26,9 @@ const PRESETS = [
   'i茅台渠道2024年收入是多少？',
   '2025年营业总收入比2022年增长了多少？',
   '五粮液2024年的营业收入是多少？',
+  '对比茅台和五粮液2025年营收与经营现金流，各自哪项降幅更大？',
 ]
-const CIRCLED = Array.from({ length: 6 }, (_, i) => String.fromCharCode(0x2460 + i))
+const CIRCLED = PRESETS.map((_, i) => String.fromCharCode(0x2460 + i))
 
 /** 把后端存储的消息还原成界面 Msg（助手 meta 重建出处/步骤）。 */
 function toMsg(m: StoredMessage): Msg {
@@ -196,7 +198,7 @@ export default function App() {
           <header className="page-head">
             <p className="eyebrow">{mode === 'chat' ? '对话问答' : '双年对比'}</p>
             <h1>年报问答 · 证据可溯</h1>
-            <p className="tagline">贵州茅台 2022–2025 年报语料 · 答案附原文页码与坐标高亮 · 查不到就明说</p>
+            <p className="tagline">贵州茅台 2022–2025 年报 · 五粮液 2024–2025 年报 · 回答可查原文</p>
           </header>
 
           {mode === 'chat' ? (
@@ -206,9 +208,8 @@ export default function App() {
                   <section className="cover">
                     <div className="cover-band" />
                     <div className="cover-body">
-                      <p className="cover-k">语料说明</p>
-                      <p className="cover-v">语料：贵州茅台 2022–2025 四份年报 · <b>1,778</b> 个证据块</p>
-                      <p className="cover-v">核验：答案数字定位到原文页框并高亮 · 留出集拒答 <b>15/15</b> 零编造</p>
+                      <p className="cover-k">怎么提问</p>
+                      <p className="cover-v">提问时写明公司和报告年份，例如“五粮液 2025 年的经营现金流是多少？”</p>
                     </div>
                   </section>
                   <p className="eyebrow preset-eyebrow">试试这些问题</p>
@@ -260,16 +261,20 @@ export default function App() {
                       {m.meta && (
                         <p className="meta">
                           <span className={`route-tag${m.meta.route === 'agent' ? ' agent' : ''}`}>
-                            {m.meta.route === 'agent' ? 'Agent 工具循环' : '直通检索'}
+                            {m.meta.comparison ? '同业指标对比' : m.meta.route === 'agent' ? 'Agent 工具循环' : '直通检索'}
                           </span>
                           {m.meta.latency_ms ?? '—'}ms · ¥{m.meta.cost_cny ?? '—'}
                         </p>
                       )}
+                      {m.meta?.comparison && (
+                        <ExcelCopy years={m.meta.comparison.years} rows={m.meta.comparison.rows}
+                          conclusion={m.meta.comparison.conclusion} label="复制问答到 Excel" />
+                      )}
                       {m.meta?.sources.map((s, k) => (
                         <SourceCard
-                          key={`${s.year}-${s.page}`}
+                          key={`${s.company_code}-${s.year}-${s.page}-${k}`}
                           source={s}
-                          numbers={answerNumbers(m.meta!.answer)}
+                          numbers={m.meta?.comparison ? [] : answerNumbers(m.meta!.answer)}
                           defaultOpen={k === 0}
                           index={k}
                         />

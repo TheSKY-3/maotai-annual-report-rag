@@ -104,5 +104,7 @@ def ask_annual_report(question: str, year: int | None = None) -> str:
 
 
 if __name__ == "__main__":
-    _get_search()  # 启动即预热：torch/检索模型在主线程载入，避免 Windows 下
+    from src.pipeline import get_page_reader
+
+    get_page_reader()  # 启动即预热：torch/检索模型在主线程载入，避免 Windows 下
     mcp.run()      # 工具线程内首载 DLL 死锁；首问也无需再等模型加载

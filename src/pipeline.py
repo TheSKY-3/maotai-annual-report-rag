@@ -2,7 +2,7 @@
 
 用法:
     from src.pipeline import get_search
-    search = get_search()          # 首次调用加载模型（约几秒），之后复用
+    search = get_search()          # 首次检索加载模型，之后复用
     hits = search("2024年茅台营业总收入是多少？", top_k=5)
 
 E5 起（2026-11）：每块文字前置大模型生成的语境句
@@ -20,14 +20,13 @@ from src.config import (CHUNKS_FILE, CONTEXTUAL_CHUNKS_FILE,
                         CONTEXTUAL_INDEX_FILE, EMBED_MODEL, EMBED_PATH,
                         INDEX_FILE, YEARS)
 
-_search = None
 _retriever = None
 _index_kind: str | None = None
 
 
 def _get_retriever():
     """构建 HybridRetriever（进程内单例），供检索与整页读取共用。"""
-    global _retriever, _search, _index_kind
+    global _retriever, _index_kind
     if _retriever is not None:
         return _retriever
 
@@ -48,7 +47,6 @@ def _get_retriever():
         _retriever = HybridRetriever(CHUNKS_FILE, INDEX_FILE, emb,
                                      use_bm25=True, use_year_filter=True)
         _index_kind = "baseline"
-    _search = _retriever.search
     return _retriever
 
 
@@ -159,10 +157,13 @@ def index_status() -> dict:
     }
 
 
+def _search_moutai(query, top_k=5, year=None):
+    return _get_retriever().search(query, top_k=top_k, year=year)
+
+
 def get_search():
-    """返回 search(query, top_k=5, year=None) -> [hits]（进程内单例）。"""
-    _get_retriever()
-    return _search
+    """返回茅台检索函数，实际查询时再加载向量模型。"""
+    return _search_moutai
 
 
 def get_page_reader():

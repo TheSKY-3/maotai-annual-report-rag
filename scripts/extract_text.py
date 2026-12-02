@@ -1,4 +1,4 @@
-"""逐页提取年报 PDF 文本。
+"""逐页提取茅台年报 PDF 文本。五粮液在问答时直接从 PDF 建索引。
 
 用法: 在项目根目录运行  python scripts/extract_text.py
 输出: data/extracted/{年份}/page_XXX.txt
@@ -29,7 +29,7 @@ def extract_one(pdf_path: Path) -> tuple[int, int]:
 
 
 def main() -> None:
-    pdfs = sorted(RAW_DIR.glob("*.pdf"))
+    pdfs = sorted(RAW_DIR.glob("moutai_*.pdf"))
     if not pdfs:
         raise SystemExit("未找到 PDF，请先运行数据下载脚本")
     for pdf in pdfs:

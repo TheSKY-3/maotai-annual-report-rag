@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchRevenueComparison, type RevenueComparisonData } from '../api'
+import ExcelCopy from './ExcelCopy'
 
 const noteExcerpts = import.meta.glob<string>('../assets/report-notes/*.png', { eager: true, import: 'default' })
 
@@ -15,6 +16,17 @@ const impactFormatter = new Intl.NumberFormat('zh-CN', {
 
 function formatImpact(yuan: string) {
   return impactFormatter.format(Number(yuan) / 100_000_000).replace('-', '−')
+}
+
+function comparisonMetrics(row: RevenueComparisonData['rows'][number]) {
+  const metrics = [{ name: '营业收入', cells: row.revenue, change: row.yoy_pct }]
+  if (row.operating_cash_flow && row.cash_flow_yoy_pct !== undefined) {
+    metrics.push({ name: '经营现金流净额', cells: row.operating_cash_flow, change: row.cash_flow_yoy_pct })
+  }
+  if (row.sales_receipts && row.sales_receipts_yoy_pct !== undefined) {
+    metrics.push({ name: '销售收款', cells: row.sales_receipts, change: row.sales_receipts_yoy_pct })
+  }
+  return metrics
 }
 
 export default function RevenueComparison() {
@@ -37,11 +49,19 @@ export default function RevenueComparison() {
     setAttempt(n => n + 1)
   }
 
+  const companyMetrics = data?.rows.map(row => ({ row, metrics: comparisonMetrics(row) })) ?? []
+  const exportRows = companyMetrics.flatMap(({ row, metrics }) => metrics.map(metric => ({
+    company_name: row.company_name, metric: metric.name, cells: metric.cells, yoy_pct: metric.change,
+  })))
+
   const hasSalesReceipts = data?.rows.some(row => row.sales_receipts && row.sales_receipts_yoy_pct !== undefined)
 
   return (
     <section className="revenue-comparison" aria-labelledby="revenue-comparison-title">
-      <h2 id="revenue-comparison-title">同业营收与经营现金流对比</h2>
+      <div className="revenue-comparison-heading">
+        <h2 id="revenue-comparison-title">同业营收与经营现金流对比</h2>
+        {data && <ExcelCopy years={data.years} rows={exportRows} />}
+      </div>
       {failed ? (
         <div className="revenue-comparison-error">
           <span role="alert">同业对比加载失败。</span>
@@ -62,14 +82,7 @@ export default function RevenueComparison() {
                 <th scope="col">同比</th>
               </tr>
             </thead>
-            {data.rows.map(row => {
-              const metrics = [{ name: '营业收入', cells: row.revenue, change: row.yoy_pct }]
-              if (row.operating_cash_flow && row.cash_flow_yoy_pct !== undefined) {
-                metrics.push({ name: '经营现金流净额', cells: row.operating_cash_flow, change: row.cash_flow_yoy_pct })
-              }
-              if (row.sales_receipts && row.sales_receipts_yoy_pct !== undefined) {
-                metrics.push({ name: '销售收款', cells: row.sales_receipts, change: row.sales_receipts_yoy_pct })
-              }
+            {companyMetrics.map(({ row, metrics }) => {
               const note = row.cash_flow_note
               const excerpt = note && noteExcerpts[`../assets/report-notes/${row.company_code}-${note.year}-p${note.page}.png`]
               const breakdown = row.cash_flow_breakdown

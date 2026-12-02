@@ -96,6 +96,26 @@ def test_sales_receipts_show_cash_flow_statement_pages_and_year_on_year_changes(
     ]
 
 
+def test_comparison_provides_shareable_amount_sources_even_with_local_reports(monkeypatch, tmp_path):
+    monkeypatch.setattr(api, "_PEER_REPORT_DIR", tmp_path)
+    (tmp_path / "moutai_2025.pdf").touch()
+
+    response = client.get("/compare/revenue")
+    assert response.status_code == 200
+    moutai, wuliangye = response.json()["rows"]
+    for row, report_ids, pages in [
+        (moutai, ("1222993920.PDF", "1225114741.PDF"), [(5, 6), (5, 6), (66, 64)]),
+        (wuliangye, ("H2_AN202504251662335463_1.pdf", "H2_AN202604301821851584_1.pdf"), [(7, 7), (7, 7), (64, 59)]),
+    ]:
+        for metric, expected_pages in zip(("revenue", "operating_cash_flow", "sales_receipts"), pages, strict=True):
+            for cell, report_id, page in zip(row[metric], report_ids, expected_pages, strict=True):
+                public_url = cell.get("public_source_url", "")
+                assert public_url.startswith("https://")
+                assert public_url.rsplit("/", 1)[1] == f"{report_id}#page={page}"
+
+    assert moutai["sales_receipts"][1]["source_url"] == "/compare/revenue/reports/600519-2025#page=64"
+
+
 def test_cash_flow_breakdown_reconciles_and_cites_each_report_line(monkeypatch, tmp_path):
     monkeypatch.setattr(api, "_PEER_REPORT_DIR", tmp_path)
     (tmp_path / "moutai_2025.pdf").touch()

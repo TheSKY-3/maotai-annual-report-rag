@@ -13,7 +13,6 @@ __pycache__/
 # 原始 PDF 与一次性重建产物体积大且可由脚本重新获得
 data/raw_pdfs/
 data/extracted_tables/
-data/extracted_tables_plus/
 data/db/
 data/models/
 

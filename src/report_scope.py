@@ -75,7 +75,8 @@ def filter_default_scope(hits: list[dict], question: str) -> list[dict]:
         if h.get("source"):
             out.append(h)
             continue
-        if page_scope(h["year"], h["page"]).get("level") == "母公司":
+        scope = h.get("scope") or page_scope(h["year"], h["page"])
+        if scope.get("level") == "母公司":
             continue
         out.append(h)
     return out

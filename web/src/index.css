@@ -280,7 +280,17 @@ body { margin: 0; background: var(--paper); }
   margin-bottom: 18px; padding: 16px 18px;
   background: var(--card); border: 1px solid var(--line); border-radius: 12px;
 }
-.revenue-comparison h2 { margin: 0 0 6px; font-size: 18px; }
+.revenue-comparison-heading {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;
+}
+.revenue-comparison h2 { margin: 0; font-size: 18px; }
+.revenue-copy {
+  padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--moss-deep); font: inherit; font-size: 13px; cursor: pointer;
+}
+.revenue-copy:hover:not(:disabled) { background: var(--wash); }
+.revenue-copy:disabled { cursor: wait; opacity: .65; }
+.revenue-copy-status { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
 .revenue-comparison-scroll { overflow-x: auto; }
 .revenue-comparison table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .revenue-comparison caption { text-align: left; color: var(--muted); font-size: 13px; margin-bottom: 10px; }

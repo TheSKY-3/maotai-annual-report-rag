@@ -109,7 +109,7 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
         清空对话
       </button>
 
-      <div className="side-foot">贵州茅台 2022–2025 年报<br />仅学习研究，非投资建议</div>
+      <div className="side-foot">仅学习研究，非投资建议</div>
     </aside>
   )
 }

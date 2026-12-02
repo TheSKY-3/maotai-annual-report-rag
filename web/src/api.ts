@@ -4,6 +4,8 @@ export interface Source {
   score?: number
   snippet?: string
   direct?: boolean
+  company_code?: string
+  report_url?: string | null
 }
 
 export interface Step {
@@ -24,6 +26,7 @@ export interface AskMeta {
   cost_cny?: number
   steps?: Step[]
   followups?: string[]
+  comparison?: PeerComparison | null
 }
 
 export type StreamEvent =
@@ -135,6 +138,23 @@ interface ReportPage {
 
 interface ReportAmount extends ReportPage {
   amount_yuan: string
+  public_source_url?: string
+}
+
+export interface ComparisonExportRow {
+  company_name: string
+  metric: string
+  yoy_pct: string | null
+  cells: { amount_yuan: string; public_source_url?: string }[]
+}
+
+interface PeerComparison {
+  years: number[]
+  rows: (ComparisonExportRow & {
+    company_code: string
+    cells: { year: number; page: number; amount_yuan: string; public_source_url: string }[]
+  })[]
+  conclusion: string
 }
 
 export interface RevenueComparisonData {

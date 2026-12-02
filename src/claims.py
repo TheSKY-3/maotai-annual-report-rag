@@ -18,11 +18,12 @@ from decimal import Decimal
 
 from src import calc, numeric, usage
 from src.config import YEARS
+from src.peer_reports import MOUTAI_CODE, citation_label
 
 _TICK = chr(96)
 _FENCE_RE = re.compile(_TICK + r"{3}(?:json)?\s*|\s*" + _TICK + r"{3}")
 
-STRUCTURED_SYSTEM_PROMPT = """你是贵州茅台年报问答助手。只能依据下方证据片段回答，并输出 JSON（不要输出任何其他文字）。
+STRUCTURED_SYSTEM_PROMPT = """你是上市公司年报问答助手。只能依据下方证据片段回答，并输出 JSON（不要输出任何其他文字）。
 
 JSON 结构：
 {
@@ -62,10 +63,11 @@ class Evidence:
     page: int
     text: str
     score: float = 0.0
+    company_code: str = MOUTAI_CODE
 
     @property
     def citation(self) -> str:
-        return f"{self.year}年报 P{self.page}"
+        return citation_label(self.year, self.page, self.company_code)
 
 
 @dataclass
@@ -119,15 +121,16 @@ def page_map() -> dict[str, str]:
 
 def build_evidence(hits: list[dict]) -> list[Evidence]:
     out: list[Evidence] = []
-    seen: set[str] = set()
+    seen: set[tuple] = set()
     for h in hits:
-        hid = str(h.get("id") or f"{h.get('year')}-p{h.get('page')}")
+        company_code = h.get("company_code", MOUTAI_CODE)
+        hid = (company_code, h.get("id") or (h["year"], h["page"]))
         if hid in seen:
             continue
         seen.add(hid)
         out.append(Evidence(eid=f"E{len(out) + 1}", year=int(h["year"]),
                             page=int(h["page"]), text=raw_text(h),
-                            score=float(h.get("score") or 0.0)))
+                            score=float(h.get("score") or 0.0), company_code=company_code))
     return out
 
 
@@ -141,7 +144,8 @@ def adjacent_page_hits(hits: list[dict]) -> list[dict]:
     只增强答案层证据，不改检索命中（hit@5 不受影响）；下一页已在命中里
     或整页映射中不存在则跳过；只补 P+1，不连锁补 P+2。
     """
-    pages = {(int(h["year"]), int(h["page"])) for h in hits}
+    pages = {(int(h["year"]), int(h["page"])) for h in hits
+             if h.get("company_code", MOUTAI_CODE) == MOUTAI_CODE}
     pm = page_map()
     out: list[dict] = []
     for year, page in sorted(pages):

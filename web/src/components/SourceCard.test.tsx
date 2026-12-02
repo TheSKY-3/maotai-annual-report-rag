@@ -3,6 +3,15 @@ import { describe, expect, it } from 'vitest'
 import SourceCard from './SourceCard'
 
 describe('SourceCard', () => {
+  it('显示五粮液年报出处和原文链接', () => {
+    const link = 'https://pdf.dfcfw.com/pdf/H2_AN202604301821851584_1.pdf#page=7'
+    render(<SourceCard source={{ company_code: '000858', year: 2025, page: 7, report_url: link }}
+      numbers={['40,528,509,770.23']} defaultOpen />)
+    expect(screen.getByText(/五粮液 2025年报 P7/)).toBeVisible()
+    expect(screen.getByRole('link', { name: '查看年报原文' })).toHaveAttribute('href', link)
+    expect(screen.queryByAltText(/坐标高亮/)).toBeNull()
+  })
+
   it('显示出处标签与坐标高亮图地址', () => {
     render(<SourceCard source={{ year: 2024, page: 26 }} numbers={['680.93']} />)
     expect(screen.getByText(/证据 1 · 2024年报 P26/)).toBeInTheDocument()

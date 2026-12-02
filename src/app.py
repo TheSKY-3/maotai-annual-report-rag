@@ -23,6 +23,7 @@ from src import cite_locate, claims, followups
 from src.ask import answer_auto, answer_auto_stream
 from src.config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, GEN_MODEL,
                         OLLAMA_BASE_URL, PROJECT, YEARS)
+from src.peer_reports import citation_label
 from src.pipeline import get_search
 
 CITE_CROP_DIR = PROJECT / "docs" / "citations" / "ui"
@@ -486,7 +487,8 @@ def render_sources(hits: list[dict], answer: str | None = None) -> None:
     for i, h in enumerate(hits):
         badge = "页码直达" if h.get("direct") else (
             "最佳匹配" if i == 0 else "")
-        label = f"证据 {i + 1} · {h['year']}年报 P{h['page']}"
+        report = citation_label(h["year"], h["page"], h.get("company_code", "600519"))
+        label = f"证据 {i + 1} · {report}"
         if badge:
             label += f" · {badge}"
         # 首条默认展开：坐标高亮是本产品的核验入口，不该藏在点击后面
@@ -494,6 +496,8 @@ def render_sources(hits: list[dict], answer: str | None = None) -> None:
             body = html.escape(h["text"][:600])
             st.markdown(f'<div class="mt-source-text">{body}</div>',
                         unsafe_allow_html=True)
+            if h.get("report_url"):
+                st.link_button("打开年报原文", h["report_url"])
             crop = cite_locate.crop_for_source(h, spec, CITE_CROP_DIR)
             if crop:
                 st.markdown('<p class="mt-exhibit-tag">坐标核验 · 红框 = 答案引用的数字</p>',
