@@ -2,7 +2,7 @@
 
 # 茅台财报 RAG 问答系统
 
-**把贵州茅台 2022–2025 年 4 份年报（556 页）变成一个"能提问的资料库"**
+**贵州茅台与五粮液财报问答，支持导入中报、对比现金流和核对原文**
 
 自然语言提问 · 答案必附原文页码出处 · 查不到就明说
 全流程可本地运行，检索与嵌入 CPU 即可
@@ -19,7 +19,7 @@
 
 <img src="docs/screenshots/chat_citations.png" width="720" alt="问答界面"/>
 
-*问一句，答一句，出处跟着答案走*
+*年报问答界面*
 
 </div>
 
@@ -28,9 +28,11 @@
 ## 目录
 
 - [这是什么](#这是什么)
+- [中报现金流对比](#中报现金流对比)
 - [功能一览](#功能一览)
 - [系统架构](#系统架构)
 - [快速开始：Docker / 源码 / API](#快速开始)
+- [用 API 试跑中报对比](#用-api-试跑中报对比)
 - [效果如何：可复现评测](#效果如何可复现评测)
 - [仓库结构](#仓库结构)
 - [技术报告](#技术报告)
@@ -40,9 +42,7 @@
 
 ## 这是什么
 
-给投资者、研究者、也给自己用：**上市公司年报动辄五六百页，想找一个数
-要翻半天目录**。本项目把 4 份茅台年报整体读进一个可检索的资料库，你用
-一句话提问，它负责翻页找数，并把**原文页码**放在答案旁边让你随时核对。
+本项目面向需要查找和复核财报数据的研究者。年报问答覆盖贵州茅台 2022–2025 年报和五粮液 2024–2025 年报，答案附带原文页码。React 首页「财报对比」还支持导入这两家公司的中报，对比同一期间的合并经营现金流净额。
 
 三个设计底线：
 
@@ -52,6 +52,14 @@
    无答案题拒答正确率 100%，一次都没有编造）；
 3. **全部可以本地跑**——嵌入、检索、生成三环节都能离线运行，不依赖
    任何云服务（接云端大模型是可选项）。
+
+## 中报现金流对比
+
+1. 打开 React 首页「财报对比」，选中报年份和公司，查看每家公司是否已导入。
+2. 在「补充财报」粘贴巨潮资讯的半年度报告完整版 PDF 直链。下面两份 2026 年中报可用于试跑。[贵州茅台 2026 年中报](https://static.cninfo.com.cn/finalpage/2026-08-15/1225475868.PDF) · [五粮液 2026 年中报](https://static.cninfo.com.cn/finalpage/2026-08-29/1225531252.PDF)
+3. 点「查看现金流对比」。表格列出本期金额、上年同期金额、同比和原文页。「复制到 Excel」会带上报告期及公开出处。点「继续问现金流」可以追问同比具体增加或减少了多少钱。
+
+系统从中报的合并现金流量表取数，按元计算同比。这一步只需下载并解析 PDF，无需生成模型或 API Key。导入的 PDF 保存在本机 `data/raw_pdfs/interim/`。换电脑时可按上述链接重新导入。[同业对比开发记录](docs/同业对比开发记录.md#第十三步-把中报对比做成可试用的首页)
 
 ## 功能一览
 
@@ -108,9 +116,7 @@
 
 ### 🔑 自带 Key 即用，也能完全离线
 
-侧边栏一键切换生成模型：粘贴你自己的 **DeepSeek API Key**（只保存在
-当前浏览器会话，不上传任何第三方）即刻云端问答，无需任何本地模型；
-选**本地 Ollama**（Qwen3-4B）则完全离线、零成本：
+在「对话问答」的侧边栏选择生成模型。选择云端 DeepSeek 时，FastAPI 使用填写的 **DeepSeek API Key** 调用 DeepSeek。选择本地 Ollama 时，先在本机安装并启动 Ollama，再用 `ollama pull qwen3:4b` 下载默认模型。年报 RAG 还使用本地嵌入模型检索资料。
 
 <div align="center">
 <img src="docs/screenshots/settings_key.png" width="300" alt="侧边栏模型设置"/>
@@ -187,6 +193,15 @@ flowchart TB
 
 ## 快速开始
 
+首次用 Git 下载时，在终端执行以下命令。
+
+```bash
+git clone https://github.com/TheSKY-3/maotai-annual-report-rag.git
+cd maotai-annual-report-rag
+```
+
+已有仓库时，在 `main` 分支的仓库目录执行 `git pull --ff-only origin main`。
+
 ### 方式一：Docker 一键起（网页 + API）
 
 ```bash
@@ -202,20 +217,42 @@ docker compose up --build
 
 ### 方式二：源码运行
 
+使用 Python 3.12。构建 React 网页还需 Node.js 20.19 及以上的 20.x，或 Node.js 22.12 及以上。只试 API 时可以跳过 `web/` 的构建。
+
+Windows PowerShell 安装后端依赖。
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Linux 或 macOS 安装后端依赖。
+
 ```bash
-# 0. 环境：Windows / Linux / Python 3.12（检索与嵌入 CPU 即可）
-python -m venv .venv && .venv\Scripts\activate
-pip install -r requirements.txt
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
 
-# 1. 补齐年报 PDF 和本地嵌入模型。茅台索引随仓库分发，五粮液按需从 PDF 建索引
-python scripts/prepare_data.py
+要使用 React 首页，在仓库根目录构建前端。
 
-# 2. 构建并启动 React 网页
-cd web && npm install && npm run build && cd ..
-uvicorn src.api:app --port 8000        # 网页 http://localhost:8000
-#    侧边栏粘贴 DeepSeek Key 即云端问答；或选本地 Ollama qwen3:4b 完全离线
-#    （备选）Streamlit 界面：python -m streamlit run src/app.py → http://localhost:8501
+```bash
+cd web
+npm ci
+npm run build
+cd ..
+```
 
+用下列命令启动服务。Linux 或 macOS 使用 `.venv/bin/python -m uvicorn src.api:app --port 8000`。
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn src.api:app --port 8000
+```
+
+要试年报检索和生成问答，先用虚拟环境里的 Python 执行 `scripts/prepare_data.py`，下载年报 PDF 和本地嵌入模型。然后在侧栏填写 DeepSeek Key 或选择本地 Ollama。中报现金流试跑可以直接导入下方的两份 PDF。[React 网页](http://localhost:8000/) · [交互式 API 文档](http://localhost:8000/docs)
+
+#### 复现实验
+
+```bash
 # 3. 重建茅台语境增强索引（可选，需 DeepSeek Key，约 3 元）
 python scripts/build_index.py
 python scripts/build_contextual_chunks.py
@@ -228,11 +265,32 @@ python scripts/evaluate_answers.py --name final_local  # 答案层（本地模�
 
 历史评测包含把五粮液问题当成库外问题的用例。五粮液接入后的问答验收见 [开发记录](docs/同业对比开发记录.md#第八步-让问答能查五粮液年报)。
 
-### 也可以做成 API 服务
+### 用 API 试跑中报对比
 
-```bash
-uvicorn src.api:app --port 8000     # Swagger 交互文档: /docs
+启动服务后，可在 `/docs` 依次执行 `POST /reports/interim` 和 `POST /ask`。下面的 PowerShell 命令导入两家公司并取回结构化对比结果。
+
+```powershell
+$base = 'http://localhost:8000'
+$contentType = 'application/json; charset=utf-8'
+$reports = @(
+  'https://static.cninfo.com.cn/finalpage/2026-08-15/1225475868.PDF'
+  'https://static.cninfo.com.cn/finalpage/2026-08-29/1225531252.PDF'
+)
+foreach ($url in $reports) {
+  Invoke-RestMethod -Method Post -Uri "$base/reports/interim" `
+    -ContentType $contentType -Body (@{ url = $url } | ConvertTo-Json)
+}
+$body = @{ question = '对比贵州茅台和五粮液 2026 年中报的经营现金流净额同比' } | ConvertTo-Json
+$result = Invoke-RestMethod -Method Post -Uri "$base/ask" `
+  -ContentType $contentType -Body $body
+$result.comparison.rows | Select-Object company_name, yoy_pct
 ```
+
+返回的 `comparison.rows` 中，贵州茅台同比为 `438.84`，五粮液为 `-106.92`，单位均为百分比。`sources` 提供原文页码和链接。`GET /reports/interim` 可查看已导入报告。[贵州茅台中报第 34 页](https://static.cninfo.com.cn/finalpage/2026-08-15/1225475868.PDF#page=34) · [五粮液中报第 42 页](https://static.cninfo.com.cn/finalpage/2026-08-29/1225531252.PDF#page=42)
+
+#### 用 API 试年报问答
+
+使用本地 Ollama 时，安装好模型并启动服务。使用 DeepSeek 时，在启动 FastAPI 的终端设置 `DEEPSEEK_API_KEY`，或在单次请求中传 `api_key`。
 
 ```bash
 # 单轮问答
@@ -518,11 +576,8 @@ python scripts/stat_significance.py \
 ## 仓库结构
 
 ```
-src/          核心代码：切块/索引/混合检索/语境增强/问答（直通+Agent 路由）/
-              Streamlit 界面/FastAPI 服务/MCP server
-web/          React 前端（Vite + TypeScript，独立 package.json）：调 FastAPI
-              的 SSE 流式问答与 /cite_crop 坐标接口；npm run build 产物 dist/
-              由后端单端口交付（根路径服务前端、/ask 等 API 优先）
+src/          检索、问答、财报导入与计算、FastAPI、Streamlit 和 MCP 服务
+web/          React 财报对比和问答界面，构建后的 dist/ 由 FastAPI 提供
 scripts/      下载、建索引、评测（答案层/忠实度）、画图等一次性脚本
 docker/       容器入口脚本（Dockerfile 与 docker-compose.yml 在根目录）
 data/gold/    50 题黄金评测集 + 150 题冻结留出集（问题+标准答案+出处页码）
@@ -549,7 +604,7 @@ tectonic -o report/_build report/report.tex
 <summary>点击展开</summary>
 
 本项目数据来自[巨潮资讯网](http://www.cninfo.com.cn)依法公开披露的上市公司
-年度报告，**仅用于学习和技术研究，不构成任何投资建议**。本项目与贵州茅台酒
+年度报告和半年度报告，**仅用于学习和技术研究，不构成任何投资建议**。本项目与贵州茅台酒
 股份有限公司无任何关联；相关商标归其权利人所有。请勿将本仓库中的语料处理
 方式用于未经授权的商业场景。
 
