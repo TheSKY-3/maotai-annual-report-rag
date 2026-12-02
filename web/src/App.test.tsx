@@ -2,6 +2,12 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
+function renderChat() {
+  const view = render(<App />)
+  fireEvent.click(screen.getByRole('button', { name: '对话问答' }))
+  return view
+}
+
 const READY = {
   status: 'ok', years: [2022, 2023, 2024, 2025], model: 'deepseek-flash',
   backend: 'cloud', api_key_configured: true,
@@ -13,6 +19,7 @@ function routed(make: () => unknown) {
   return vi.fn().mockImplementation(async (url: unknown) => {
     const u = String(url)
     if (u === '/ready') return { ok: true, json: async () => READY }
+    if (u === '/reports/interim') return { ok: true, json: async () => [] }
     if (u.startsWith('/conversations'))
       return { ok: true, json: async () => ({ conversations: [], messages: [], id: 'c1' }) }
     return make()
@@ -93,7 +100,7 @@ describe('App 问答主流程', () => {
     }
     stubStream([`event: done\ndata: {"meta":${JSON.stringify(meta)}}\n\n`])
     try {
-      render(<App />)
+      renderChat()
       fireEvent.change(screen.getByRole('textbox'), { target: { value: '对比茅台和五粮液营收同比' } })
       fireEvent.click(screen.getByRole('button', { name: '发送' }))
       const button = await screen.findByRole('button', { name: '复制问答到 Excel' })
@@ -116,7 +123,7 @@ describe('App 问答主流程', () => {
       'event: delta\ndata: {"text":"0.93。"}\n\n',
       `event: done\ndata: {"meta":${JSON.stringify(DONE_META)}}\n\n`,
     ])
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '合计多少？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     expect(await screen.findByText(/合计为680.93/)).toBeInTheDocument()
@@ -131,7 +138,7 @@ describe('App 问答主流程', () => {
         ...DONE_META, answer: '年报未披露该数据。', refused: true, sources: [],
       })}}\n\n`,
     ])
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '五粮液营收？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     expect(await screen.findByText('拒答')).toBeInTheDocument()
@@ -140,7 +147,7 @@ describe('App 问答主流程', () => {
 
   it('error 事件显示错误信息', async () => {
     stubStream(['event: error\ndata: {"message":"生成失败：连接错误"}\n\n'])
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'x' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     expect(await screen.findByText(/生成失败：连接错误/)).toBeInTheDocument()
@@ -182,7 +189,7 @@ describe('App 预设与设置', () => {
 
   it('点预设问题直接发问', async () => {
     const mock = stubFresh(answerEvents(BASE_META))
-    render(<App />)
+    renderChat()
     fireEvent.click(screen.getByRole('button', { name: /2024年茅台营业总收入/ }))
     // 先等答完：空态（含同文案的预设按钮）移除后，问题文本只命中稳定的用户气泡。
     await screen.findByText(/营收1,708.99亿元/)
@@ -194,7 +201,7 @@ describe('App 预设与设置', () => {
 
   it('Key/年份/强制Agent 随请求发送', async () => {
     const mock = stubFresh(answerEvents(BASE_META))
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByLabelText('DeepSeek API Key'), { target: { value: 'sk-mine' } })
     fireEvent.change(screen.getByLabelText('检索范围'), { target: { value: '2024' } })
     fireEvent.click(screen.getByLabelText('强制 Agent'))
@@ -210,7 +217,7 @@ describe('App 预设与设置', () => {
 
   it('清空对话后回到空界面', async () => {
     stubFresh(answerEvents(BASE_META))
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '营收多少？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     expect(await screen.findByText(/营收1,708.99亿元/)).toBeInTheDocument()
@@ -224,7 +231,7 @@ describe('App 预设与设置', () => {
       'event: status\ndata: {"label":"调用 search_by_year（year: 2024），取回 5 个片段"}\n\n',
       ...answerEvents({ ...BASE_META, route: 'agent' }),
     ])
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '跨年对比？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     expect(await screen.findByText(/调用 search_by_year/)).toBeInTheDocument()
@@ -233,7 +240,7 @@ describe('App 预设与设置', () => {
 
   it('流式期间时间线展开且逐条累积，答完收起成摘要', async () => {
     const s = stubControlled()
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '跨年对比？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     s.push('event: status\ndata: {"label":"调用 search_by_year（year: 2022），取回 5 个片段"}\n\n')
@@ -253,7 +260,7 @@ describe('App 预设与设置', () => {
 
   it('delta 与 replace 不清掉已累积的时间线', async () => {
     const s = stubControlled()
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '跨年对比？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     s.push('event: status\ndata: {"label":"调用 compare_years（years: 2022、2025），取回 6 个片段"}\n\n')
@@ -279,7 +286,7 @@ describe('App 预设与设置', () => {
         ],
       }),
     ])
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '跨年对比？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     const summary = await screen.findByText('过程 · 2 步')
@@ -296,7 +303,7 @@ describe('App 预设与设置', () => {
       'event: status\ndata: {"label":"检索年报…"}\n\n',
       ...answerEvents({ ...BASE_META, steps: [] }),
     ])
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '营收多少？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     const summary = await screen.findByText('过程 · 1 步')
@@ -310,7 +317,7 @@ describe('App 预设与设置', () => {
       ...BASE_META,
       sources: [{ year: 2024, page: 26 }, { year: 2024, page: 34 }],
     }))
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '营收多少？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     await screen.findByText(/营收1,708.99亿元/)
@@ -323,7 +330,7 @@ describe('App 预设与设置', () => {
 
   it('第二轮带上上一轮 history', async () => {
     const mock = stubFresh(answerEvents(BASE_META))
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '第一问' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     await screen.findByText(/营收1,708.99亿元/)
@@ -377,7 +384,7 @@ describe('App 追问建议', () => {
 
   it('答完给出「接着问」建议按钮', async () => {
     stubRounds([{ answer: '营收1,708.99亿元。', followups: FU }])
-    render(<App />)
+    renderChat()
     await ask('营收多少？')
     expect(await screen.findByText('接着问')).toBeInTheDocument()
     for (const f of FU)
@@ -390,7 +397,7 @@ describe('App 追问建议', () => {
       { answer: '营收1,708.99亿元。', followups: FU },
       { answer: '净利润862.28亿元。', followups: [] },
     ])
-    render(<App />)
+    renderChat()
     await ask('营收多少？')
     fireEvent.click(await screen.findByRole('button', { name: FU[0] }))
     await waitFor(() => expect(askCalls(mock)).toHaveLength(2))
@@ -408,7 +415,7 @@ describe('App 追问建议', () => {
       { answer: '营收1,708.99亿元。', followups: FU },
       { answer: '净利润862.28亿元。', followups: ['2024年毛利率是多少？'] },
     ])
-    render(<App />)
+    renderChat()
     await ask('营收多少？')
     await screen.findByRole('button', { name: FU[0] })
     await ask('净利润呢？')
@@ -423,7 +430,7 @@ describe('App 追问建议', () => {
       { answer: '营收1,708.99亿元。', followups: FU },
       { answer: '年报未披露该数据。', followups: [] },
     ])
-    render(<App />)
+    renderChat()
     await ask('营收多少？')
     await screen.findByRole('button', { name: FU[0] })
     await ask('五粮液营收？')
@@ -436,7 +443,7 @@ describe('App 追问建议', () => {
 describe('App 语料封面与出处胶囊', () => {
   it('空态显示年报范围和提问示例', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => READY }))
-    render(<App />)
+    renderChat()
     await act(async () => {})
     expect(screen.getByText('怎么提问')).toBeInTheDocument()
     expect(screen.getByText(/五粮液 2024–2025 年报/)).toBeInTheDocument()
@@ -451,7 +458,7 @@ describe('App 语料封面与出处胶囊', () => {
       `event: replace\ndata: ${JSON.stringify({ text: DONE_META.answer })}\n\n`,
       `event: done\ndata: {"meta":${JSON.stringify(DONE_META)}}\n\n`,
     ])
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '合计多少？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     const pill = await screen.findByText('📄 2024年报 P26')
@@ -477,14 +484,14 @@ describe('App 生成后端切换', () => {
 
   it('服务端已配 Key 时显示已连接', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => READY }))
-    render(<App />)
+    renderChat()
     expect(await screen.findByText('DeepSeek 已连接')).toBeInTheDocument()
     vi.unstubAllGlobals()
   })
 
   it('选本地 Ollama：请求带 backend 且不带 Key，Key 输入收起', async () => {
     const mock = stubAskStream(events)
-    render(<App />)
+    renderChat()
     fireEvent.click(screen.getByRole('button', { name: '本地 Ollama' }))
     expect(screen.queryByLabelText('DeepSeek API Key')).toBeNull()
     expect(screen.getByText(/离线零成本/)).toBeInTheDocument()
@@ -498,7 +505,7 @@ describe('App 生成后端切换', () => {
 
   it('切回云端：请求带 backend cloud 与自填 Key', async () => {
     const mock = stubAskStream(events)
-    render(<App />)
+    renderChat()
     fireEvent.click(screen.getByRole('button', { name: '本地 Ollama' }))
     fireEvent.click(screen.getByRole('button', { name: '云端 DeepSeek' }))
     fireEvent.change(screen.getByLabelText('DeepSeek API Key'), { target: { value: 'sk-mine' } })
@@ -531,7 +538,7 @@ describe('App 双年对比', () => {
 
   it('切到对比模式：双年份默认最近两年与默认问题', async () => {
     stubCompare()
-    render(<App />)
+    renderChat()
     await act(async () => {})
     fireEvent.click(screen.getByRole('button', { name: '双年对比' }))
     await screen.findByRole('table', { name: '同业营收与经营现金流对比' })
@@ -544,7 +551,7 @@ describe('App 双年对比', () => {
 
   it('开始对比：并排渲染两年答案与出处', async () => {
     const mock = stubCompare()
-    render(<App />)
+    renderChat()
     fireEvent.click(screen.getByRole('button', { name: '双年对比' }))
     fireEvent.click(screen.getByRole('button', { name: '开始对比' }))
     expect(await screen.findByText('2024年营收1,708.99亿元。')).toBeInTheDocument()
@@ -563,7 +570,7 @@ describe('App 双年对比', () => {
 describe('App 品牌印记（描述性命名、不含商标字）', () => {
   it('印章用「溯」字、产品名「年报问答」，不出现「茅」与「审计卷宗」', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => READY }))
-    render(<App />)
+    renderChat()
     await act(async () => {})
     expect(screen.getByText('溯')).toHaveClass('seal')
     expect(screen.getByText('年报问答')).toHaveClass('brand-name')
@@ -585,7 +592,7 @@ describe('App 侧栏收起', () => {
   })
 
   it('点收起按钮隐藏侧栏并出现展开按钮', async () => {
-    render(<App />)
+    renderChat()
     await act(async () => {})
     expect(screen.getByRole('button', { name: '收起侧栏' })).toBeVisible()
     expect(screen.queryByRole('button', { name: '展开侧栏' })).toBeNull()
@@ -595,7 +602,7 @@ describe('App 侧栏收起', () => {
   })
 
   it('点展开按钮恢复侧栏', async () => {
-    render(<App />)
+    renderChat()
     await act(async () => {})
     fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }))
     fireEvent.click(screen.getByRole('button', { name: '展开侧栏' }))
@@ -605,12 +612,12 @@ describe('App 侧栏收起', () => {
   })
 
   it('收起状态写入 localStorage 并在重挂载后恢复', async () => {
-    const { unmount } = render(<App />)
+    const { unmount } = renderChat()
     await act(async () => {})
     fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }))
     expect(localStorage.getItem('maotai.sideCollapsed')).toBe('1')
     unmount()
-    render(<App />)
+    renderChat()
     await act(async () => {})
     expect(document.querySelector('.app')).toHaveClass('side-collapsed')
     expect(screen.getByRole('button', { name: '展开侧栏' })).toBeVisible()

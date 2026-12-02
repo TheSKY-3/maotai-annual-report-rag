@@ -1,5 +1,6 @@
 """Answer annual peer questions from the source-linked, consolidated report figures."""
 from decimal import Decimal
+import logging
 import re
 
 from src.peer_reports import COMPARISON_DATA
@@ -24,6 +25,11 @@ _OTHER_METRIC = re.compile(
 )
 _YOY = re.compile(r"同比|降幅|降得|跌|掉得|增幅|涨|增速|下降|下滑|增长|减少|增加|去年|上年|变化|变动|增减|近[两2]年")
 _YEAR = re.compile(r"(?<!\d)20\d{2}(?!\d)")
+
+
+def asks_cash_flow_cause(question: str) -> bool:
+    return bool(re.search(METRICS[1][2], question)
+                and (_CAUSE.search(question) or re.search(r"拉低|哪些项目|拖累", question)))
 
 
 def report_amount(report: dict, field: str) -> tuple[str, int]:
@@ -132,4 +138,44 @@ def compare_question(question: str, selected_year: int | None) -> tuple[str, lis
     conclusion = "".join(conclusions)
     return "\n".join([conclusion, *details]), list(sources.values()), {
         "years": years, "rows": rows, "conclusion": conclusion,
+    }
+
+
+def cash_flow_breakdown(lines: list[dict], sales_receipts: list[dict], cash_flow: list[dict]) -> dict | None:
+    previous_sales, current_sales = sales_receipts
+    sales_label = "销售商品、提供劳务收到的现金"
+    previous_net = Decimal(previous_sales["amount_yuan"])
+    current_net = Decimal(current_sales["amount_yuan"])
+    sales_impact = current_net - previous_net
+
+    # 销售收款的上年数已与最新年报的比较列核对。
+    impacts = [(sales_label, sales_impact, current_sales["page"])]
+    for line in lines:
+        sign = {"inflow": 1, "outflow": -1}[line["direction"]]
+        previous_amount = sign * Decimal(line["prior_yuan"])
+        current_amount = sign * Decimal(line["current_yuan"])
+        previous_net += previous_amount
+        current_net += current_amount
+        impacts.append((line["label"], current_amount - previous_amount, line["page"]))
+
+    reported_nets = tuple(Decimal(cell["amount_yuan"]) for cell in cash_flow)
+    if (previous_net, current_net) != reported_nets:
+        logging.getLogger(__name__).warning("经营现金流变动明细无法与报表净额对齐：%s", current_sales["source_url"])
+        return None
+
+    impacts.sort(key=lambda item: abs(item[1]), reverse=True)
+    # 保留销售收款，方便从对比表里的销售收款一行接着看。
+    shown = [item for rank, item in enumerate(impacts) if rank < 3 or item[0] == sales_label]
+    total = current_net - previous_net
+    other = total - sum(impact for _, impact, _ in shown)
+
+    report_url = current_sales["source_url"].partition("#")[0]
+    return {
+        "items": [
+            {"label": label, "impact_yuan": f"{impact:.2f}", "year": current_sales["year"],
+             "page": page, "source_url": f"{report_url}#page={page}"}
+            for label, impact, page in shown
+        ],
+        "other_yuan": f"{other:.2f}",
+        "total_yuan": f"{total:.2f}",
     }

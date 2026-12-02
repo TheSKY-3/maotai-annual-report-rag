@@ -6,6 +6,9 @@ export interface Source {
   direct?: boolean
   company_code?: string
   report_url?: string | null
+  highlight_url?: string | null
+  report_type?: 'interim' | null
+  public_source_url?: string | null
 }
 
 export interface Step {
@@ -148,9 +151,10 @@ export interface ComparisonExportRow {
   cells: { amount_yuan: string; public_source_url?: string }[]
 }
 
-interface PeerComparison {
+export interface PeerComparison {
   years: number[]
-  rows: (ComparisonExportRow & {
+  period?: 'interim' | null
+  rows: (Omit<ComparisonExportRow, 'cells'> & {
     company_code: string
     cells: { year: number; page: number; amount_yuan: string; public_source_url: string }[]
   })[]
@@ -250,6 +254,33 @@ export interface StoredMessage {
 }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
+
+export interface InterimReport {
+  id: string
+  company_code: string
+  company_name: string
+  year: number
+  source_url: string
+}
+
+export async function listInterimReports(signal: AbortSignal): Promise<InterimReport[]> {
+  const resp = await fetch('/reports/interim', { signal })
+  if (!resp.ok) throw new Error('暂时无法加载已导入的中报。')
+  const reports = await resp.json()
+  if (!Array.isArray(reports)) throw new Error('中报列表格式不正确。')
+  return reports
+}
+
+export async function importInterimReport(url: string): Promise<InterimReport> {
+  const resp = await fetch('/reports/interim', {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ url }),
+  })
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => null)
+    throw new Error(typeof body?.detail === 'string' ? body.detail : '导入失败，请检查链接后重试。')
+  }
+  return resp.json()
+}
 
 /** P1 会话持久化客户端；cookie 同源自动带，失败由调用方兜底。 */
 export async function listConversations(): Promise<ConversationSummary[]> {

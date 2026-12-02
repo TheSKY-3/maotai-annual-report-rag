@@ -1,7 +1,7 @@
 import { YEARS, type ConversationSummary, type ReadyInfo } from '../api'
 import ConversationHistory from './ConversationHistory'
 
-export type Mode = 'chat' | 'compare'
+export type Mode = 'interim' | 'chat' | 'compare'
 export type Backend = 'cloud' | 'ollama'
 
 /** 常驻侧栏：模式/年份/后端/Key/Agent/清空，全部即时生效。 */
@@ -41,19 +41,19 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
         <button className="side-collapse" onClick={onCollapse} aria-label="收起侧栏" title="收起侧栏">«</button>
       </div>
 
-      {conversations && (
+      <nav className="section-nav" aria-label="功能导航">
+        <button aria-pressed={mode === 'interim'} onClick={() => onMode('interim')}>财报对比</button>
+        <button aria-pressed={mode === 'chat'} onClick={() => onMode('chat')}>对话问答</button>
+        <button aria-pressed={mode === 'compare'} onClick={() => onMode('compare')}>双年对比</button>
+      </nav>
+
+      {mode !== 'interim' && conversations && (
         <ConversationHistory
           conversations={conversations} activeId={activeId ?? null} busy={busy}
           onNew={onNewChat ?? (() => {})} onSwitch={onSwitchChat ?? (() => {})}
           onDelete={onDeleteChat ?? (() => {})}
         />
       )}
-
-      <p className="side-label">模式</p>
-      <div className="seg">
-        <button aria-pressed={mode === 'chat'} onClick={() => onMode('chat')}>对话问答</button>
-        <button aria-pressed={mode === 'compare'} onClick={() => onMode('compare')}>双年对比</button>
-      </div>
 
       {mode === 'chat' && (
         <label className="side-field">检索范围
@@ -67,6 +67,7 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
         </label>
       )}
 
+      {mode !== 'interim' && <>
       <p className="side-label">生成模型</p>
       <div className="seg">
         <button aria-pressed={backend === 'cloud'} onClick={() => onBackend('cloud')}>云端 DeepSeek</button>
@@ -108,6 +109,7 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
       <button className="clear-btn" onClick={onClear} disabled={busy || !canClear}>
         清空对话
       </button>
+      </>}
 
       <div className="side-foot">仅学习研究，非投资建议</div>
     </aside>

@@ -51,6 +51,24 @@ def public_wuliangye_url(year: int, page: int) -> str:
     return f"{_WULIANGYE[str(year)]['url']}#page={page}"
 
 
+@lru_cache(maxsize=32)
+def _pdf_page(path: Path, page: int, mtime_ns: int, size: int) -> str:
+    from pypdf import PdfReader
+
+    with path.open("rb") as report:
+        pages = PdfReader(report).pages
+        return pages[page - 1].extract_text(extraction_mode="layout") if 1 <= page <= len(pages) else ""
+
+
+def read_pdf_page(filename: str, page: int) -> str:
+    path = REPORT_DIR / filename
+    try:
+        stat = path.stat()
+        return _pdf_page(path, page, stat.st_mtime_ns, stat.st_size)
+    except FileNotFoundError:
+        return ""
+
+
 def _tokens(text: str) -> list[str]:
     return [token for token in jieba.cut_for_search(text) if token.strip()]
 

@@ -8,6 +8,7 @@ import {
 import AnswerText from './components/AnswerText'
 import CompareView from './components/CompareView'
 import ExcelCopy from './components/ExcelCopy'
+import InterimReports from './components/InterimReports'
 import Sidebar, { type Backend, type Mode } from './components/Sidebar'
 import SourceCard from './components/SourceCard'
 
@@ -27,6 +28,8 @@ const PRESETS = [
   '2025年营业总收入比2022年增长了多少？',
   '五粮液2024年的营业收入是多少？',
   '对比茅台和五粮液2025年营收与经营现金流，各自哪项降幅更大？',
+  '茅台和五粮液2025年的经营现金流都降了，分别是什么原因？',
+  '五粮液2025年销售收款降得比营收少，年报有什么证据能解释这个差异？',
 ]
 const CIRCLED = PRESETS.map((_, i) => String.fromCharCode(0x2460 + i))
 
@@ -44,13 +47,14 @@ export default function App() {
   const [year, setYear] = useState<number | null>(null)
   const [forceAgent, setForceAgent] = useState(false)
   const [backend, setBackend] = useState<Backend>('cloud')
-  const [mode, setMode] = useState<Mode>('chat')
+  const [mode, setMode] = useState<Mode>('interim')
   const [ready, setReady] = useState<ReadyInfo | null>(null)
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('maotai.sideCollapsed') === '1' } catch { return false }
   })
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
   const toggleSide = () => setCollapsed(v => {
@@ -100,12 +104,21 @@ export default function App() {
     abortRef.current?.abort()
     setActiveId(null)
     setMsgs([])
+    setMode('chat')
   }
 
   function switchChat(id: string) {
     if (busy) return
     abortRef.current?.abort()
+    setMode('chat')
     void loadConversation(id)
+  }
+
+  function continueFromReport(question: string) {
+    setYear(null)
+    setInput(question)
+    setMode('chat')
+    requestAnimationFrame(() => composerRef.current?.focus())
   }
 
   async function deleteChat(id: string) {
@@ -195,13 +208,24 @@ export default function App() {
       )}
       <div className="main">
         <div className="main-scroll">
-          <header className="page-head">
-            <p className="eyebrow">{mode === 'chat' ? '对话问答' : '双年对比'}</p>
-            <h1>年报问答 · 证据可溯</h1>
-            <p className="tagline">贵州茅台 2022–2025 年报 · 五粮液 2024–2025 年报 · 回答可查原文</p>
-          </header>
+          {mode === 'interim' ? (
+            <header className="page-head interim-page-head">
+              <h1>财报对比</h1>
+              <p className="tagline">对比贵州茅台和五粮液的上半年经营现金流，查看报表原页。</p>
+            </header>
+          ) : (
+            <header className="page-head">
+              <p className="eyebrow">{mode === 'chat' ? '对话问答' : '双年对比'}</p>
+              <h1>年报问答 · 证据可溯</h1>
+              <p className="tagline">贵州茅台 2022–2025 年报 · 五粮液 2024–2025 年报 · 支持中报现金流问答</p>
+            </header>
+          )}
 
-          {mode === 'chat' ? (
+          <div hidden={mode !== 'interim'}>
+            <InterimReports onAsk={continueFromReport} />
+          </div>
+
+          {mode === 'chat' && (
             <main className={`thread${msgs.length === 0 ? ' empty' : ''}`}>
               {msgs.length === 0 && (
                 <div className="empty-state">
@@ -260,21 +284,26 @@ export default function App() {
                       {m.error && <p className="error">{m.error}</p>}
                       {m.meta && (
                         <p className="meta">
-                          <span className={`route-tag${m.meta.route === 'agent' ? ' agent' : ''}`}>
-                            {m.meta.comparison ? '同业指标对比' : m.meta.route === 'agent' ? 'Agent 工具循环' : '直通检索'}
+                          <span className={`route-tag${['agent', 'peer_cash_flow_agent', 'report_investigation'].includes(m.meta.route) ? ' agent' : ''}`}>
+                            {m.meta.route === 'report_investigation' ? '年报追查'
+                              : m.meta.route === 'interim_cash_flow' ? '中报现金流'
+                              : m.meta.route === 'peer_cash_flow_agent' ? '现金流原因追查'
+                                : m.meta.comparison ? '同业指标对比' : m.meta.route === 'agent' ? 'Agent 工具循环' : '直通检索'}
                           </span>
                           {m.meta.latency_ms ?? '—'}ms · ¥{m.meta.cost_cny ?? '—'}
                         </p>
                       )}
                       {m.meta?.comparison && (
                         <ExcelCopy years={m.meta.comparison.years} rows={m.meta.comparison.rows}
-                          conclusion={m.meta.comparison.conclusion} label="复制问答到 Excel" />
+                          conclusion={m.meta.comparison.conclusion} period={m.meta.comparison.period}
+                          label="复制问答到 Excel" />
                       )}
                       {m.meta?.sources.map((s, k) => (
                         <SourceCard
                           key={`${s.company_code}-${s.year}-${s.page}-${k}`}
                           source={s}
-                          numbers={m.meta?.comparison ? [] : answerNumbers(m.meta!.answer)}
+                          numbers={m.meta?.comparison || ['peer_cash_flow_agent', 'report_investigation'].includes(m.meta!.route)
+                            ? [] : answerNumbers(m.meta!.answer)}
                           defaultOpen={k === 0}
                           index={k}
                         />
@@ -294,7 +323,8 @@ export default function App() {
                 </article>
               ))}
             </main>
-          ) : (
+          )}
+          {mode === 'compare' && (
             <CompareView backend={backend} apiKey={apiKey} forceAgent={forceAgent} />
           )}
         </div>
@@ -302,6 +332,8 @@ export default function App() {
         {mode === 'chat' && (
           <footer className="composer">
             <textarea
+              ref={composerRef}
+              aria-label="输入财报问题"
               value={input}
               placeholder="例如：2024年茅台营业总收入是多少？"
               onChange={e => setInput(e.target.value)}

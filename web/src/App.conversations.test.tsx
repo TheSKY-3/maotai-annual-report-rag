@@ -2,6 +2,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
+function renderChat() {
+  const view = render(<App />)
+  fireEvent.click(screen.getByRole('button', { name: '对话问答' }))
+  return view
+}
+
 const READY = {
   status: 'ok', years: [2022, 2023, 2024, 2025], model: 'deepseek-flash',
   backend: 'cloud', api_key_configured: true,
@@ -35,6 +41,7 @@ function makeRouter(opts: {
     const method = init?.method ?? 'GET'
     calls.push({ url: u, method, body: init?.body ? JSON.parse(init.body) : undefined })
     if (u === '/ready') return { ok: true, json: async () => READY }
+    if (u === '/reports/interim') return { ok: true, json: async () => [] }
     if (u === '/conversations' && method === 'GET')
       return { ok: true, json: async () => ({ conversations: opts.conversations ?? [] }) }
     if (u === '/conversations' && method === 'POST')
@@ -75,14 +82,14 @@ describe('App 会话持久化', () => {
         ],
       },
     })
-    render(<App />)
+    renderChat()
     expect(await screen.findByText('合计多少？')).toBeInTheDocument()
     expect(screen.getByText('合计')).toBeInTheDocument()
   })
 
   it('发送时创建会话并把 conversation_id 带给 /ask', async () => {
     const { calls } = makeRouter({ conversations: [], streamEvents: [doneEvent] })
-    render(<App />)
+    renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '营收？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     await waitFor(() =>
@@ -96,7 +103,7 @@ describe('App 会话持久化', () => {
       conversations: [{ id: 'c1', title: '合计', created_at: 1, updated_at: 2 }],
       messages: { c1: [{ role: 'user', content: '合计多少？', meta: {}, created_at: 1 }] },
     })
-    render(<App />)
+    renderChat()
     await screen.findByText('合计多少？')
     fireEvent.click(screen.getByLabelText('新建对话'))
     expect(screen.queryByText('合计多少？')).not.toBeInTheDocument()
@@ -113,7 +120,7 @@ describe('App 会话持久化', () => {
         c2: [{ role: 'user', content: '乙的问题', meta: {}, created_at: 1 }],
       },
     })
-    render(<App />)
+    renderChat()
     await screen.findByText('甲的问题')
     fireEvent.click(screen.getByText('乙'))
     expect(await screen.findByText('乙的问题')).toBeInTheDocument()

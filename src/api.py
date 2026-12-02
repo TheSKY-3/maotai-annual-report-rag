@@ -25,7 +25,6 @@ import time
 import uuid
 from dataclasses import asdict
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -35,7 +34,7 @@ from openai import OpenAI
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from src import cite_locate, cost, peer_compare, usage
+from src import cite_locate, cost, interim_reports, peer_cash_flow, peer_compare, report_investigation, usage
 from src.config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, GEN_MODEL,
                         OLLAMA_BASE_URL, PROJECT, YEARS)
 from src.pipeline import get_search, index_status
@@ -60,6 +59,7 @@ _search_fn = None
 
 _PEER_REPORT_DIR = PROJECT / "data" / "raw_pdfs"
 _PEER_REVENUE = COMPARISON_DATA
+_WITHOUT_FOLLOWUPS = {peer_compare.ROUTE, peer_cash_flow.ROUTE, report_investigation.ROUTE, interim_reports.ROUTE}
 _PEER_REPORTS = {
     f"{company['company_code']}-{year}": report
     for company in _PEER_REVENUE["companies"]
@@ -180,6 +180,9 @@ class Source(BaseModel):
     direct: bool = Field(default=False, description="页码直达命中（不经精排）")
     company_code: str = MOUTAI_CODE
     report_url: str | None = None
+    highlight_url: str | None = None
+    report_type: Literal["interim"] | None = None
+    public_source_url: str | None = None
 
 
 class Step(BaseModel):
@@ -207,6 +210,7 @@ class PeerComparison(BaseModel):
     years: list[int]
     rows: list[ComparisonRow]
     conclusion: str
+    period: Literal["interim"] | None = None
 
 
 class AskResponse(BaseModel):
@@ -347,7 +351,11 @@ def create_conversation(body: ConversationCreate,
 @app.get("/conversations/{cid}")
 def get_conversation(cid: str, sid: str = Depends(get_session)) -> dict:
     _owned(cid, sid)
-    return {"messages": [asdict(m) for m in _get_store().get(cid)]}
+    messages = [asdict(m) for m in _get_store().get(cid)]
+    for message in messages:
+        if message["meta"].get("route") == peer_cash_flow.ROUTE:
+            _link_report_sources(message["meta"])
+    return {"messages": messages}
 
 
 @app.delete("/conversations/{cid}")
@@ -402,46 +410,6 @@ def _yoy_pct(cells: list[dict]) -> str:
     return f"{peer_compare.yoy_percent(previous, current):.2f}"
 
 
-def _cash_flow_breakdown(lines: list[dict], sales_receipts: list[dict], cash_flow: list[dict]) -> dict | None:
-    previous_sales, current_sales = sales_receipts
-    sales_label = "销售商品、提供劳务收到的现金"
-    previous_net = Decimal(previous_sales["amount_yuan"])
-    current_net = Decimal(current_sales["amount_yuan"])
-    sales_impact = current_net - previous_net
-
-    # 销售收款的上年数已与最新年报的比较列核对。
-    impacts = [(sales_label, sales_impact, current_sales["page"])]
-    for line in lines:
-        sign = {"inflow": 1, "outflow": -1}[line["direction"]]
-        previous_amount = sign * Decimal(line["prior_yuan"])
-        current_amount = sign * Decimal(line["current_yuan"])
-        previous_net += previous_amount
-        current_net += current_amount
-        impacts.append((line["label"], current_amount - previous_amount, line["page"]))
-
-    reported_nets = tuple(Decimal(cell["amount_yuan"]) for cell in cash_flow)
-    if (previous_net, current_net) != reported_nets:
-        _LOGGER.warning("经营现金流变动明细无法与报表净额对齐：%s", current_sales["source_url"])
-        return None
-
-    impacts.sort(key=lambda item: abs(item[1]), reverse=True)
-    # 保留销售收款，方便从对比表里的销售收款一行接着看。
-    shown = [item for rank, item in enumerate(impacts) if rank < 3 or item[0] == sales_label]
-    total = current_net - previous_net
-    other = total - sum(impact for _, impact, _ in shown)
-
-    report_url = current_sales["source_url"].partition("#")[0]
-    return {
-        "items": [
-            {"label": label, "impact_yuan": f"{impact:.2f}", "year": current_sales["year"],
-             "page": page, "source_url": f"{report_url}#page={page}"}
-            for label, impact, page in shown
-        ],
-        "other_yuan": f"{other:.2f}",
-        "total_yuan": f"{total:.2f}",
-    }
-
-
 # 这两个接口只提供已公开披露的数据，与模型问答使用不同的访问额度。
 @app.get("/compare/revenue")
 def compare_revenue() -> dict:
@@ -472,7 +440,7 @@ def compare_revenue() -> dict:
                 note = report["cash_flow_note"]
                 cash_flow_note = {**note, "year": year, "source_url": f"{source_url}#page={note['page']}"}
                 if "cash_flow_lines" in report:
-                    breakdown = _cash_flow_breakdown(report["cash_flow_lines"], sales_receipts, cash_flow)
+                    breakdown = peer_compare.cash_flow_breakdown(report["cash_flow_lines"], sales_receipts, cash_flow)
         rows.append({"company_code": code, "company_name": company["company_name"],
                      "revenue": revenue, "yoy_pct": _yoy_pct(revenue),
                      "operating_cash_flow": cash_flow, "cash_flow_yoy_pct": _yoy_pct(cash_flow),
@@ -494,13 +462,31 @@ def peer_revenue_report(report_id: str) -> FileResponse:
 
 def _link_report_sources(meta: dict) -> None:
     for source in meta.get("sources", []):
+        if source.get("report_type") == "interim":
+            continue
         report_id = f"{source.get('company_code', MOUTAI_CODE)}-{source['year']}"
         report = _PEER_REPORTS.get(report_id)
         if report is not None and (_PEER_REPORT_DIR / report["filename"]).is_file():
             path = app.url_path_for("peer_revenue_report", report_id=report_id)
             source["report_url"] = f"{path}#page={source['page']}"
+            if meta.get("route") == peer_cash_flow.ROUTE and cite_locate.has_cash_flow_crop(report_id, source["page"]):
+                source["highlight_url"] = str(app.url_path_for(
+                    "cash_flow_citation_crop", report_id=report_id, page=source["page"],
+                ))
         elif report is not None:
             source["report_url"] = f"{report['url']}#page={source['page']}"
+            source.pop("highlight_url", None)
+
+
+@app.get("/cite_crop/cash-flow/{report_id}/{page}", response_class=Response)
+def cash_flow_citation_crop(report_id: str, page: int, _=Depends(_guard)) -> Response:
+    report = _PEER_REPORTS.get(report_id)
+    if report is None:
+        raise HTTPException(404, "未找到对应的年报")
+    png = cite_locate.cash_flow_crop(_PEER_REPORT_DIR / report["filename"], report_id, page)
+    if png is None:
+        raise HTTPException(404, "未定位到该页的现金流证据")
+    return Response(png, media_type="image/png")
 
 
 @app.get("/cite_crop")
@@ -520,14 +506,41 @@ def cite_crop(year: int, page: int, numbers: str, _=Depends(_guard)):
     return FileResponse(path, media_type="image/png")
 
 
+class InterimImportRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+
+
+@app.get("/reports/interim", response_model=list[interim_reports.InterimReport])
+def imported_interim_reports(_=Depends(_guard)):
+    return interim_reports.list_reports()
+
+
+@app.post("/reports/interim", response_model=interim_reports.InterimReport)
+def import_interim_report(req: InterimImportRequest, _=Depends(_guard)):
+    try:
+        return interim_reports.import_report(req.url)
+    except interim_reports.DownloadError as error:
+        raise HTTPException(502, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+@app.get("/reports/interim/{report_id}/pdf", response_class=FileResponse)
+def interim_report_pdf(report_id: str) -> FileResponse:
+    if interim_reports.find_report(report_id) is None:
+        raise HTTPException(404, "未找到对应的中报")
+    return FileResponse(interim_reports.report_path(report_id), media_type="application/pdf")
+
+
 @app.post("/ask", response_model=AskResponse)
 def ask(req: AskRequest, _=Depends(_guard),
         sid: str = Depends(get_session)) -> AskResponse:
-    if req.year is not None and req.year not in YEARS:
+    interim = interim_reports.is_interim_question(req.question)
+    if not interim and req.year is not None and req.year not in YEARS:
         raise HTTPException(400, f"year 仅支持 {YEARS}")
     if req.conversation_id:
         _owned(req.conversation_id, sid)
-    client, model = _resolve(req.api_key, req.model, req.backend)
+    client, model = (None, "财报计算") if interim else _resolve(req.api_key, req.model, req.backend)
     request_id = uuid.uuid4().hex[:12]
     started = time.perf_counter()
     bucket = None
@@ -535,14 +548,14 @@ def ask(req: AskRequest, _=Depends(_guard),
     try:
         with usage.collect() as bucket:
             meta = answer_auto(
-                client, _get_search(), req.question, model,
+                client, None if interim else _get_search(), req.question, model,
                 search_kwargs={"year": req.year} if req.year is not None else None,
                 history=[m.model_dump() for m in req.history],
                 force_agent=req.agent,
             )
             _link_report_sources(meta)
             # 追问建议也算这次请求的开销，必须在 collect 块内生成
-            if not meta.get("refused") and meta.get("route") != peer_compare.ROUTE:
+            if not meta.get("refused") and meta.get("route") not in _WITHOUT_FOLLOWUPS:
                 fus = gen_followups(client, model, req.question, meta["answer"])
     except Exception as e:  # noqa: BLE001
         _log_ask(request_id=request_id, status=502, started=started,
@@ -581,7 +594,8 @@ def ask_stream(req: AskRequest, request: Request = None,
       done    结束 {"meta": {…与 /ask 响应同构…}}
       error   出错 {"message": "…"}
     """
-    if req.year is not None and req.year not in YEARS:
+    interim = interim_reports.is_interim_question(req.question)
+    if not interim and req.year is not None and req.year not in YEARS:
         raise HTTPException(400, f"year 仅支持 {YEARS}")
     sid = request.cookies.get(SESSION_COOKIE) if request is not None else None
     set_cookie = None
@@ -591,7 +605,7 @@ def ask_stream(req: AskRequest, request: Request = None,
                       f"HttpOnly; SameSite=Lax; Path=/")
     if req.conversation_id:
         _owned(req.conversation_id, sid)
-    client, model = _resolve(req.api_key, req.model, req.backend)
+    client, model = (None, "财报计算") if interim else _resolve(req.api_key, req.model, req.backend)
     request_id = uuid.uuid4().hex[:12]
     started = time.perf_counter()
 
@@ -612,7 +626,7 @@ def ask_stream(req: AskRequest, request: Request = None,
         try:
             with usage.collect() as bucket:
                 it = answer_auto_stream(
-                    client, _get_search(), req.question, model,
+                    client, None if interim else _get_search(), req.question, model,
                     search_kwargs={"year": req.year}
                     if req.year is not None else None,
                     history=[m.model_dump() for m in req.history],
@@ -625,7 +639,7 @@ def ask_stream(req: AskRequest, request: Request = None,
                         meta = dict(ev.get("meta") or {})
                         _link_report_sources(meta)
                         fus = []
-                        if not meta.get("refused") and meta.get("route") != peer_compare.ROUTE:
+                        if not meta.get("refused") and meta.get("route") not in _WITHOUT_FOLLOWUPS:
                             # 走线程池不堵事件循环；context 被复制，用量仍记进本桶
                             fus = await run_in_threadpool(
                                 gen_followups, client, model, req.question,

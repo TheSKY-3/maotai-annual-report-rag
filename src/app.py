@@ -19,7 +19,7 @@ import re
 import streamlit as st
 from openai import OpenAI
 
-from src import cite_locate, claims, followups
+from src import cite_locate, claims, followups, peer_cash_flow, report_investigation
 from src.ask import answer_auto, answer_auto_stream
 from src.config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, GEN_MODEL,
                         OLLAMA_BASE_URL, PROJECT, YEARS)
@@ -35,6 +35,8 @@ PRESET_QUESTIONS = [
     "i茅台渠道2024年收入是多少？",
     "2025年营业总收入比2022年增长了多少？",
     "五粮液2024年的营业收入是多少？",
+    "茅台和五粮液2025年的经营现金流都降了，分别是什么原因？",
+    "五粮液2025年销售收款降得比营收少，年报有什么证据能解释这个差异？",
 ]
 CIRCLED = "①②③④⑤⑥⑦⑧⑨"
 
@@ -482,8 +484,9 @@ def gen_followups(question: str, answer: str) -> list[str]:
     return followups.gen_followups(client, model, question, answer)
 
 
-def render_sources(hits: list[dict], answer: str | None = None) -> None:
-    spec = claims.citation_spec(answer) if answer else {"numbers": [], "pages": []}
+def render_sources(hits: list[dict], answer: str | None = None, route: str | None = None) -> None:
+    companies = {h.get("company_code", "600519") for h in hits}
+    spec = claims.citation_spec(answer) if answer and len(companies) <= 1 else {"numbers": [], "pages": []}
     for i, h in enumerate(hits):
         badge = "页码直达" if h.get("direct") else (
             "最佳匹配" if i == 0 else "")
@@ -498,11 +501,18 @@ def render_sources(hits: list[dict], answer: str | None = None) -> None:
                         unsafe_allow_html=True)
             if h.get("report_url"):
                 st.link_button("打开年报原文", h["report_url"])
-            crop = cite_locate.crop_for_source(h, spec, CITE_CROP_DIR)
+            if route == peer_cash_flow.ROUTE:
+                code, year = h["company_code"], h["year"]
+                pdf = peer_cash_flow.report_path(code, year)
+                crop = cite_locate.cash_flow_crop(pdf, f"{code}-{year}", h["page"]) if pdf else None
+                caption = "红框标出年报原文和计算用的报表数据"
+            else:
+                crop = cite_locate.crop_for_source(h, spec, CITE_CROP_DIR)
+                caption = "坐标核验 · 红框 = 答案引用的数字"
             if crop:
-                st.markdown('<p class="mt-exhibit-tag">坐标核验 · 红框 = 答案引用的数字</p>',
+                st.markdown(f'<p class="mt-exhibit-tag">{caption}</p>',
                             unsafe_allow_html=True)
-                st.image(str(crop),
+                st.image(crop if isinstance(crop, bytes) else str(crop),
                          caption=f"{h['year']}年报 P{h['page']} 原文横带")
 
 
@@ -523,7 +533,8 @@ def render_meta(route: str | None, refused: bool, n_hits: int) -> None:
     """答案脚注：路径徽章 + 证据数；拒答盖朱砂章。"""
     chips = []
     if route:
-        label = "Agent 工具链" if route == "agent" else "直通检索"
+        label = {"agent": "Agent 工具链", peer_cash_flow.ROUTE: "现金流原因追查",
+                 report_investigation.ROUTE: "年报追查"}.get(route, "直通检索")
         chips.append(f'<span class="mt-chip hot">{label}</span>')
     chips.append(f'<span class="mt-chip">{n_hits} 处证据</span>')
     st.markdown('<div class="mt-meta">' + "".join(chips) + "</div>",
@@ -613,7 +624,7 @@ if mode == "对话问答":
             else:
                 st.markdown(m["content"])
             if m.get("hits"):
-                render_sources(m["hits"], m["content"])
+                render_sources(m["hits"], m["content"], m.get("route"))
             if m.get("steps"):
                 render_steps(m["steps"])
             if m["role"] == "assistant" and m.get("followups"):
@@ -696,10 +707,12 @@ if mode == "对话问答":
             meta = box["meta"]
             hits = meta["hits"]
             render_meta(meta.get("route"), meta.get("refused", False), len(hits))
-            render_sources(hits, text)
+            render_sources(hits, text, meta.get("route"))
             render_steps(meta.get("steps"))
-            with st.spinner("生成追问建议..."):
-                fus = gen_followups(question, text)
+            fus = []
+            if not meta.get("refused") and meta.get("route") not in (peer_cash_flow.ROUTE, report_investigation.ROUTE):
+                with st.spinner("生成追问建议..."):
+                    fus = gen_followups(question, text)
             if fus:
                 st.markdown('<p class="mt-eyebrow">接着问</p>',
                             unsafe_allow_html=True)
@@ -733,4 +746,4 @@ else:  # 对比模式
                     st.error(f"生成失败：{e}")
                     continue
                 st.markdown(fmt_answer(meta["answer"]), unsafe_allow_html=True)
-                render_sources(meta["hits"], meta["answer"])
+                render_sources(meta["hits"], meta["answer"], meta.get("route"))

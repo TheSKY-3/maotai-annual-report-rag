@@ -10,31 +10,36 @@ export default function SourceCard({ source, numbers, defaultOpen = false, index
   const [broken, setBroken] = useState(false)
   const badge = source.direct ? '页码直达' : index === 0 ? '最佳匹配' : ''
   const company = source.company_code === '000858' ? '五粮液 ' : source.company_code === '600519' ? '贵州茅台 ' : ''
+  const report = source.report_type === 'interim' ? '中报' : '年报'
+  const period = source.year + (source.report_type === 'interim' ? '年中报' : '年报')
+  const imageUrl = source.highlight_url ?? (source.report_type !== 'interim' && source.company_code !== '000858' && numbers.length
+    ? cropUrl(source.year, source.page, numbers) : null)
   return (
     <details className="source-card" open={defaultOpen}>
       <summary>
-        <span>证据 {index + 1} · {company}{source.year}年报 P{source.page}</span>
+        <span>证据 {index + 1} · {company}{period} P{source.page}</span>
         {badge && (
           <span className={source.direct ? 'badge-direct' : 'badge-best'}>{badge}</span>
         )}
       </summary>
       {source.report_url && <p className="crop-caption">
-        <a href={source.report_url} target="_blank" rel="noopener noreferrer">查看年报原文</a>
+        <a href={source.report_url} target="_blank" rel="noopener noreferrer">查看{report}原文</a>
+        {source.public_source_url && <> · <a href={source.public_source_url} target="_blank" rel="noopener noreferrer">巨潮资讯披露</a></>}
       </p>}
-      {source.company_code !== '000858' && numbers.length > 0 && !broken && (
+      {imageUrl && !broken && (
         <>
-          <p className="crop-tag">坐标核验 · 红框 = 答案引用的数字</p>
+          <p className="crop-tag">{source.highlight_url ? '红框标出' + report + '原文和计算用的报表数据' : '坐标核验 · 红框 = 答案引用的数字'}</p>
           <img
             className="source-crop"
-            src={cropUrl(source.year, source.page, numbers)}
-            alt={`坐标高亮：${source.year}年报 P{source.page}`}
+            src={imageUrl}
+            alt={`坐标高亮：${company}${period} P${source.page}`}
             loading={defaultOpen ? 'eager' : 'lazy'}
             onError={() => setBroken(true)}
           />
-          <p className="crop-caption">{source.year}年报 P{source.page} 原文横带</p>
+          <p className="crop-caption">{period} P{source.page} 原文横带</p>
         </>
       )}
-      {broken && <p className="crop-missing">坐标高亮加载失败：该页未定位到被引数字</p>}
+      {broken && <p className="crop-missing">{source.highlight_url ? '高亮图暂不可用，可打开年报原文。' : '坐标高亮加载失败：该页未定位到被引数字'}</p>}
       {source.snippet && <p className="source-snippet">{source.snippet}</p>}
     </details>
   )

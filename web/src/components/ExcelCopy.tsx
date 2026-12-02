@@ -6,19 +6,24 @@ interface ExcelCopyProps {
   rows: ComparisonExportRow[]
   conclusion?: string
   label?: string
+  period?: 'interim' | null
 }
 
-export default function ExcelCopy({ years, rows, conclusion, label = '复制到 Excel' }: ExcelCopyProps) {
+export default function ExcelCopy({ years, rows, conclusion, period, label = '复制到 Excel' }: ExcelCopyProps) {
   const [status, setStatus] = useState<'idle' | 'pending' | 'copied' | 'failed'>('idle')
   if (!rows.length || rows.some(row => row.cells.length !== years.length
     || row.cells.some(cell => !cell.public_source_url))) return null
 
   async function copyToExcel() {
     setStatus('pending')
-    const showYoy = rows.some(row => row.yoy_pct !== null)
-    const headings = ['公司', '指标', ...years.map(year => `${year} 年（亿元）`)]
+    const showYoy = period === 'interim' || rows.some(row => row.yoy_pct !== null)
+    const dateLabel = (year: number) => year + (period === 'interim' ? ' 年上半年' : ' 年')
+    const reportYear = years[years.length - 1]
+    const headings = ['公司', '指标', ...years.map(year => dateLabel(year) + '（亿元）')]
     if (showYoy) headings.push('同比')
-    headings.push(...years.map(year => `${year} 年年报出处`))
+    headings.push(...years.map(year => period === 'interim'
+      ? dateLabel(year) + '数据出处（' + reportYear + ' 年中报）'
+      : dateLabel(year) + '年报出处'))
     if (conclusion) headings.push('结论')
 
     const values = rows.map((row, index) => {

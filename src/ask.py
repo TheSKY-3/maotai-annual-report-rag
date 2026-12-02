@@ -18,14 +18,15 @@ import os
 import re
 import sys
 
-from openai import BadRequestError, OpenAI
+from openai import APIError, BadRequestError, OpenAI
+from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageFunctionToolCall
 
 from src import claims as structured_claims
-from src import metric_tools, numeric, peer_compare, report_scope, usage
+from src import interim_reports, metric_tools, numeric, peer_cash_flow, peer_compare, report_investigation, report_scope, usage
 from src.config import GEN_MODEL, OLLAMA_BASE_URL, RETRY_TOP_K, TOP_K, YEARS
 from src.hybrid import detect_years
 from src.pipeline import get_page_reader, get_search
-from src.peer_reports import (MOUTAI_CODE, WULIANGYE_CODE, WULIANGYE_YEARS,
+from src.peer_reports import (COMPANY_NAMES, MOUTAI_CODE, WULIANGYE_CODE, WULIANGYE_YEARS,
                               mentioned_companies, search_wuliangye)
 
 PROMPT_TEMPLATE = """你是贵州茅台年报问答助手。请仅根据下面的年报片段回答问题。
@@ -593,43 +594,31 @@ def needs_agent(question: str) -> bool:
     return bool(_MULTI_METRIC_RE.search(question))
 
 
-def _agent_call(client: OpenAI, model: str, messages, **kw):
+def _agent_call(client: OpenAI, model: str, messages, *, max_tokens=900, temperature=0.1, **kw):
     """agent 单轮调用。思考模式必须显式关闭：与 tools 同用时不回传
     reasoning_content 会直接 400（官方文档），也顺带避开思考吃配额
     导致正文为空的老坑；空正文翻倍配额重试一次（项目红线口径）。"""
     resp = client.chat.completions.create(
-        model=model, messages=messages, temperature=0.1,
-        max_tokens=900, extra_body={"thinking": {"type": "disabled"}}, **kw)
+        model=model, messages=messages, temperature=temperature,
+        max_tokens=max_tokens, extra_body={"thinking": {"type": "disabled"}}, **kw)
     usage.record(resp)
     msg = resp.choices[0].message
     if not (msg.content or "").strip() and not msg.tool_calls:
         resp = client.chat.completions.create(
-            model=model, messages=messages, temperature=0.1,
-            max_tokens=1800,
+            model=model, messages=messages, temperature=temperature,
+            max_tokens=max_tokens * 2,
             extra_body={"thinking": {"type": "disabled"}}, **kw)
         usage.record(resp)
         msg = resp.choices[0].message
     return msg
 
 
-def _agent_loop(client: OpenAI, search_fn, page_fn, standalone: str,
-                model: str, locked_year: int | None
-                ) -> tuple[str, list[dict], list[dict]]:
-    """工具调用循环；返回 (答案, 证据片段池, 工具调用轨迹)。"""
-    call = lambda messages, **kw: _agent_call(client, model, messages, **kw)
-
-    messages = [{"role": "system", "content": AGENT_SYSTEM_PROMPT},
-                {"role": "user", "content": standalone}]
-    steps: list[dict] = []
-    pool: list[dict] = []  # 全部工具返回的证据（去重后），供接地校验与出处
-    seen: set[str] = set()
-    final_text = ""
-
+def _tool_rounds(call, messages, tools, execute, context):
+    """Execute model tool calls and yield the evidence and trace for each call."""
     for _ in range(AGENT_MAX_ROUNDS):
-        msg = call(messages, tools=AGENT_TOOLS)
+        msg = call(messages, tools=tools)
         if not msg.tool_calls:
-            final_text = msg.content or ""
-            break
+            return msg.content or ""
         messages.append({
             "role": "assistant", "content": msg.content or "",
             "tool_calls": [{"id": tc.id, "type": "function",
@@ -646,23 +635,47 @@ def _agent_loop(client: OpenAI, search_fn, page_fn, standalone: str,
                 args = {}
             err = ""
             try:
-                hits = _exec_tool(name, args, search_fn, page_fn, locked_year)
+                hits = execute(name, args)
             except Exception as e:  # noqa: BLE001
                 hits, err = [], str(e)
-            steps.append({"tool": name, "args": args, "n_hits": len(hits)})
-            for h in hits:
-                if h["id"] not in seen:
-                    seen.add(h["id"])
-                    pool.append(h)
-            content = build_context(hits)
+            content = context(hits)
             if not content:
                 content = f"工具执行失败：{err}" if err else "（未检索到相关片段）"
             messages.append({"role": "tool", "tool_call_id": tc.id,
                              "content": content})
+            yield {"tool": name, "args": args, "n_hits": len(hits)}, hits
+    return ""
+
+
+def _agent_loop(client: OpenAI, search_fn, page_fn, standalone: str,
+                model: str, locked_year: int | None
+                ) -> tuple[str, list[dict], list[dict]]:
+    """工具调用循环；返回 (答案, 证据片段池, 工具调用轨迹)。"""
+    def call(messages, **kwargs):
+        return _agent_call(client, model, messages, **kwargs)
+
+    def execute(name, args):
+        return _exec_tool(name, args, search_fn, page_fn, locked_year)
+
+    messages = [{"role": "system", "content": AGENT_SYSTEM_PROMPT},
+                {"role": "user", "content": standalone}]
+    steps = []
+    pool = {}
+    rounds = _tool_rounds(call, messages, AGENT_TOOLS, execute, build_context)
+    while True:
+        try:
+            step, hits = next(rounds)
+        except StopIteration as end:
+            final_text = end.value
+            break
+        steps.append(step)
+        for hit in hits:
+            pool.setdefault(hit["id"], hit)
 
     if not final_text:  # 轮次用尽仍在调工具：撤掉 tools 强制收口作答
         final_text = call(messages).content or ""
-    return _grounding_fix(client, model, final_text, pool), pool[:12], steps
+    hits = list(pool.values())
+    return _grounding_fix(client, model, final_text, hits), hits[:12], steps
 
 
 def _report_question(client, model: str, history: list[dict], question: str) -> tuple[str, set[str]]:
@@ -708,6 +721,102 @@ def _answer_wuliangye(client, question: str, standalone: str, model: str,
     return _structured_meta(question, standalone, ans, hits)
 
 
+def _peer_cash_flow_events(client, question: str, standalone: str, model: str, selected_year: int | None):
+    route = peer_cash_flow.ROUTE
+    try:
+        peer_cash_flow.validate_question(standalone, selected_year)
+    except ValueError as error:
+        text = f"无法回答：{error}"
+        yield {"type": "delta", "text": text}
+        yield {"type": "done", "meta": _meta(question, standalone, text, [], route)}
+        return
+
+    yield {"type": "status", "label": "核对两家公司的合并现金流量表…"}
+    statements = peer_cash_flow.statements()
+    if len(statements) != 2:
+        text = "无法回答：两家公司的合并现金流量表尚未核对齐。请检查本地年报 PDF。"
+        yield {"type": "delta", "text": text}
+        yield {"type": "done", "meta": _meta(question, standalone, text, [], route)}
+        return
+
+    first_step = {"tool": "read_cash_flow_statements", "args": {"year": peer_cash_flow.YEAR},
+                  "n_hits": sum(len(hits) for _, _, hits in statements)}
+    steps = [first_step]
+    remaining = {entry["company_code"]: entry for entry in peer_cash_flow.disclosure_requests()}
+    notes = {}
+    options = "\n".join(f"{code} {entry['year']}年报第{entry['page']}页"
+                        for code, entry in remaining.items())
+    figures = "\n".join(text for _, text, _ in statements)
+    messages = [
+        {"role": "system", "content": "你是年报研究助手。根据已核对的现金流变动，选择下一家要查经营披露的公司。每轮只返回包含六位股票代码 company_code 的 JSON。"},
+        {"role": "user", "content": f"{standalone}\n已核对的现金流变动\n{figures}\n待查的经营披露页\n{options}"},
+    ]
+
+    def call(messages, **kwargs):
+        pending = '、'.join(remaining)
+        prompt = messages[:2] + [
+            {"role": "user", "content": f"上轮工具原文\n{message['content']}"}
+            for message in messages[2:] if message["role"] == "tool"
+        ] + [{"role": "user", "content": f"待查代码 {pending}。返回 {{\"company_code\": \"六位代码\"}}。"}]
+        response = _agent_call(client, model, prompt, max_tokens=80, timeout=12,
+                               response_format={"type": "json_object"})
+        try:
+            choice = json.loads(response.content or "{}")
+        except json.JSONDecodeError:
+            choice = None
+        code = choice.get("company_code") if isinstance(choice, dict) else None
+        if not isinstance(code, str) or code not in remaining:
+            return ChatCompletionMessage(role="assistant", content="")
+        tool_call = ChatCompletionMessageFunctionToolCall(
+            id=f"disclosure-{code}", type="function",
+            function={"name": "read_report_page", "arguments": json.dumps(remaining[code])},
+        )
+        return ChatCompletionMessage(role="assistant", tool_calls=[tool_call])
+
+    def execute(name, args):
+        code = args.get("company_code")
+        if name != "read_report_page" or not isinstance(code, str) or remaining.get(code) != args:
+            return []
+        hit = peer_cash_flow.read_report_page(**args)
+        return [hit] if hit else []
+
+    try:
+        for step, hits in _tool_rounds(call, messages, [], execute, peer_cash_flow.tool_context):
+            steps.append(step)
+            yield {"type": "status", "label": f"{step['tool']} 核对年报披露，取回 {len(hits)} 页"}
+            for hit in hits:
+                code = hit["company_code"]
+                notes[code] = hit
+                remaining.pop(code, None)
+            if not remaining:
+                break
+    except APIError:
+        pass
+
+    if remaining:
+        yield {"type": "status", "label": "程序补查尚未取到的年报披露页…"}
+    for code, args in remaining.items():
+        hit = peer_cash_flow.read_report_page(**args)
+        if hit:
+            notes[code] = hit
+        steps.append({"tool": "verify_disclosure", "args": args, "n_hits": int(hit is not None)})
+
+    sections, sources = [], []
+    verified_notes = 0
+    for code, figures, hits in statements:
+        sources.extend(hits)
+        note = peer_cash_flow.disclosure(notes[code]) if code in notes else ""
+        if note:
+            sources.append(notes[code])
+            verified_notes += 1
+        sections.append(f"{figures}\n{note or '这家公司的经营披露页待核对。'}")
+    text = "以下金额按合并现金流量表计算。\n\n" + "\n\n".join(sections)
+    meta = _meta(question, standalone, text, sources, route, steps)
+    meta.update(citations=[hit["source"] for hit in sources], degraded=verified_notes != len(statements))
+    yield {"type": "delta", "text": text}
+    yield {"type": "done", "meta": meta}
+
+
 def _answer_peer_comparison(question: str, standalone: str, selected_year: int | None) -> dict:
     try:
         text, hits, comparison = peer_compare.compare_question(standalone, selected_year)
@@ -719,6 +828,60 @@ def _answer_peer_comparison(question: str, standalone: str, selected_year: int |
     names = {company["company_code"]: company["company_name"]
              for company in peer_compare.COMPARISON_DATA["companies"]}
     meta["citations"] = [f"{names[hit['company_code']]} {hit['year']}年报 P{hit['page']}" for hit in hits]
+    return meta
+
+
+def _investigation_events(client, search_fn, question, standalone, model, code, selected_year):
+    route = report_investigation.ROUTE
+    try:
+        year = report_investigation.report_year(standalone, code, selected_year)
+    except ValueError as error:
+        text = f"无法回答：{error}"
+        yield {"type": "delta", "text": text}
+        yield {"type": "done", "meta": _meta(question, standalone, text, [], route)}
+        return
+
+    yield {"type": "status", "label": "正在核对报告年份和可计算的指标…"}
+
+    def search(query):
+        if code == WULIANGYE_CODE:
+            return search_wuliangye(query, year=year, top_k=10)
+        return _scoped_search(search_fn, standalone)(query, year=year, top_k=10)
+
+    def call(system, prompt):
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+        return _agent_call(client, model, messages, max_tokens=120, timeout=15, temperature=0,
+                           response_format={"type": "json_object"}).content
+
+    rounds = report_investigation.investigate(call, search, standalone, code, year)
+    while True:
+        try:
+            step = next(rounds)
+        except StopIteration as end:
+            outcome = end.value
+            break
+        label = {"search_reports": "检索年报", "read_report_page": "打开原文", "calculate_change": "计算同比"}[step["tool"]]
+        subject = step["args"].get("page", step["args"].get("query", step["args"].get("metric")))
+        yield {"type": "status", "label": f"{label} · {subject} · {step['n_hits']} 处结果"}
+
+    meta = _meta(question, standalone, outcome.text, outcome.hits, route, outcome.steps)
+    meta.update(refused=outcome.refused, degraded=outcome.degraded,
+                citations=[f"{COMPANY_NAMES[code]} {year}年报 P{hit['page']}" for hit in outcome.hits])
+    yield {"type": "delta", "text": outcome.text}
+    yield {"type": "done", "meta": meta}
+
+
+def _answer_interim(question: str, selected_year: int | None) -> dict:
+    try:
+        text, hits, comparison = interim_reports.answer(question, selected_year)
+    except ValueError as error:
+        return _meta(question, question, f"无法回答：{error}", [], interim_reports.ROUTE)
+
+    meta = _meta(question, question, text, hits, interim_reports.ROUTE)
+    meta["comparison"] = comparison
+    for source, hit in zip(meta["sources"], hits):
+        source.update(report_type=hit["report_type"], public_source_url=hit["public_source_url"])
+    meta["citations"] = [f"{COMPANY_NAMES[hit['company_code']]} {hit['year']}年中报 P{hit['page']}" for hit in hits]
     return meta
 
 
@@ -734,11 +897,20 @@ def answer_auto(client: OpenAI, search_fn, question: str, model: str,
     API、界面与 --router 评测走本入口。追问先改写成独立问题再路由
     （“那2023年呢”改写后才看得出年份）。
     """
-    standalone, companies = resolved_question or _report_question(client, model, history or [], question)
     skw = search_kwargs or {}
+    if interim_reports.is_interim_question(question):
+        return _answer_interim(question, skw.get("year"))
+    standalone, companies = resolved_question or _report_question(client, model, history or [], question)
+    if report_investigation.can_investigate(standalone, companies, skw.get("year")):
+        return next(event["meta"] for event in _investigation_events(
+            client, search_fn, question, standalone, model, next(iter(companies)), skw.get("year"),
+        ) if event["type"] == "done")
     if companies == {WULIANGYE_CODE}:
         return _answer_wuliangye(client, question, standalone, model, skw.get("year"))
     if len(companies) > 1:
+        if peer_compare.asks_cash_flow_cause(standalone):
+            return next(event["meta"] for event in _peer_cash_flow_events(
+                client, question, standalone, model, skw.get("year")) if event["type"] == "done")
         return _answer_peer_comparison(question, standalone, skw.get("year"))
 
     search_fn = _scoped_search(search_fn, standalone)
@@ -774,7 +946,21 @@ def answer_auto_stream(client: OpenAI, search_fn, question: str, model: str,
     agent 路径按工具轮次推送 status、最终答案整段返回——工具循环行为与
     评测过的 _agent_loop 完全一致，不为流式改动它（改了就得重新评测）。
     """
+    if interim_reports.is_interim_question(question):
+        yield {"type": "status", "label": "查询中报合并现金流量表…"}
+        meta = _answer_interim(question, (search_kwargs or {}).get("year"))
+        yield {"type": "delta", "text": meta["answer"]}
+        yield {"type": "done", "meta": meta}
+        return
     resolved = _report_question(client, model, history or [], question)
+    standalone, companies = resolved
+    if report_investigation.can_investigate(standalone, companies, (search_kwargs or {}).get("year")):
+        yield from _investigation_events(client, search_fn, question, standalone, model,
+                                         next(iter(companies)), (search_kwargs or {}).get("year"))
+        return
+    if len(companies) > 1 and peer_compare.asks_cash_flow_cause(standalone):
+        yield from _peer_cash_flow_events(client, question, standalone, model, (search_kwargs or {}).get("year"))
+        return
     if structured_enabled() or WULIANGYE_CODE in resolved[1]:
         label = "查询两家公司的年报指标…" if len(resolved[1]) > 1 else "检索并核对证据中…"
         yield {"type": "status", "label": label}

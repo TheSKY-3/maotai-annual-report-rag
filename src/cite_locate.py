@@ -10,9 +10,12 @@ import hashlib
 import re
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 
 import pdfplumber
+from pdfplumber.display import DEFAULT_FILL
 
 from src import claims, numeric
 from src.config import PROJECT
@@ -113,24 +116,89 @@ _BAND_PAD = 12.0
 _BOX_PAD = 2.0
 
 
+def _draw_crop(page, boxes: list[tuple], *, fill=DEFAULT_FILL, band_pad=_BAND_PAD):
+    im = page.to_image(resolution=RESOLUTION)
+    for x0, top, x1, bottom in boxes:
+        im.draw_rect((x0 - _BOX_PAD, top - _BOX_PAD,
+                      x1 + _BOX_PAD, bottom + _BOX_PAD),
+                     fill=fill, stroke="red", stroke_width=3)
+    scale = RESOLUTION / 72
+    band_top = max(0.0, min(box[1] for box in boxes) - band_pad)
+    band_bottom = min(page.height, max(box[3] for box in boxes) + band_pad)
+    return im.annotated.crop((0, int(band_top * scale),
+                              int(page.width * scale), int(band_bottom * scale)))
+
+
 def render_crop(year: int, page: int, boxes: list[tuple], out_path) -> Path:
     """整页宽的横带裁剪 + 红框：行首标签与数字同框，读者一眼复核。"""
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with pdfplumber.open(RAW_DIR / f"moutai_{year}.pdf") as pdf:
-        p = pdf.pages[page - 1]
-        im = p.to_image(resolution=RESOLUTION)
-        for x0, top, x1, bottom in boxes:
-            im.draw_rect((x0 - _BOX_PAD, top - _BOX_PAD,
-                          x1 + _BOX_PAD, bottom + _BOX_PAD),
-                         stroke="red", stroke_width=3)
-        scale = RESOLUTION / 72
-        band_top = max(0.0, min(b[1] for b in boxes) - _BAND_PAD)
-        band_bottom = min(p.height, max(b[3] for b in boxes) + _BAND_PAD)
-        crop = im.annotated.crop((0, int(band_top * scale),
-                                  int(p.width * scale), int(band_bottom * scale)))
-        crop.save(out_path)
+        _draw_crop(pdf.pages[page - 1], boxes).save(out_path)
     return out_path
+
+
+_AMOUNT_PAIR = r"-?[\d,]+\.\d{2} -?[\d,]+\.\d{2}"
+_CASH_FLOW_NET = "经营活动产生的现金流量净额"
+_CASH_FLOW_ROWS = {
+    ("600519-2025", 6): (
+        rf"{_CASH_FLOW_NET} {_AMOUNT_PAIR} -33\.46",
+        r"经营活动产生的现金流量净额减少主要是[^\n]*\n收集团公司成员单位存款减少及不可随时支取的同业存款增加。",
+    ),
+    ("600519-2025", 64): (
+        rf"销售商品、提供劳务收到的现\n{_AMOUNT_PAIR}\n金",
+        rf"客户存款和同业存放款项净\n{_AMOUNT_PAIR}\n增加额",
+    ),
+    ("600519-2025", 65): (
+        rf"收到其他与经营活动有关的\n60\(1\) {_AMOUNT_PAIR}\n现金",
+        rf"存放中央银行和同业款项净\n{_AMOUNT_PAIR}\n增加额",
+        rf"经营活动产生的现金流\n{_AMOUNT_PAIR}\n量净额",
+    ),
+    ("000858-2025", 17): (
+        rf"经营活动现金流入小计 {_AMOUNT_PAIR} -10\.00%",
+        rf"经营活动现金流出小计 {_AMOUNT_PAIR} -8\.82%",
+        rf"{_CASH_FLOW_NET} {_AMOUNT_PAIR} -12\.47%",
+    ),
+    ("000858-2025", 59): (
+        rf"销售商品、提供劳务收到的现金 {_AMOUNT_PAIR}",
+        rf"购买商品、接受劳务支付的现金 {_AMOUNT_PAIR}",
+        rf"支付的各项税费 {_AMOUNT_PAIR}",
+    ),
+    ("000858-2025", 60): (rf"{_CASH_FLOW_NET} {_AMOUNT_PAIR}",),
+}
+
+
+def has_cash_flow_crop(report_id: str, page: int) -> bool:
+    return (report_id, page) in _CASH_FLOW_ROWS
+
+
+def cash_flow_crop(pdf_path: Path, report_id: str, page: int) -> bytes | None:
+    """Frame the report rows cited by the cash-flow investigation."""
+    rows = _CASH_FLOW_ROWS.get((report_id, page))
+    if not rows or not pdf_path.is_file():
+        return None
+    try:
+        return _cash_flow_png(pdf_path, page, pdf_path.stat().st_mtime_ns, rows)
+    except FileNotFoundError:
+        return None
+
+
+@lru_cache(maxsize=12)
+def _cash_flow_png(path: Path, page: int, mtime_ns: int, rows: tuple[str, ...]) -> bytes | None:
+    with pdfplumber.open(path) as pdf:
+        if page > len(pdf.pages):
+            return None
+        report_page = pdf.pages[page - 1]
+        boxes = []
+        for row in rows:
+            matches = report_page.search(rf"(?m)^{row}", return_chars=False, return_groups=False)
+            if len(matches) != 1:
+                return None
+            match = matches[0]
+            boxes.append((match["x0"], match["top"], match["x1"], match["bottom"]))
+        image = BytesIO()
+        _draw_crop(report_page, boxes, fill=(0, 0, 0, 0), band_pad=20).save(image, format="PNG")
+        return image.getvalue()
 
 
 def _safe_name(raw: str) -> str:
