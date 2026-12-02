@@ -127,6 +127,42 @@ export function answerNumbers(answer: string): string[] {
 
 export const YEARS = [2022, 2023, 2024, 2025]
 
+interface ReportPage {
+  year: number
+  page: number
+  source_url: string
+}
+
+interface ReportAmount extends ReportPage {
+  amount_yuan: string
+}
+
+export interface RevenueComparisonData {
+  years: number[]
+  rows: {
+    company_code: string
+    company_name: string
+    yoy_pct: string
+    revenue: ReportAmount[]
+    operating_cash_flow?: ReportAmount[]
+    cash_flow_yoy_pct?: string
+    sales_receipts?: ReportAmount[]
+    sales_receipts_yoy_pct?: string
+    cash_flow_note?: ReportPage & { kind: 'company_explanation' | 'reported_figures'; text: string }
+    cash_flow_breakdown?: {
+      items: (ReportPage & { label: string; impact_yuan: string })[]
+      other_yuan: string
+      total_yuan: string
+    } | null
+  }[]
+}
+
+export async function fetchRevenueComparison(signal: AbortSignal): Promise<RevenueComparisonData> {
+  const response = await fetch('/compare/revenue', { signal })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return response.json()
+}
+
 export interface ReadyInfo {
   status: string
   years: number[]

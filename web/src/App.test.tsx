@@ -477,6 +477,7 @@ describe('App 双年对比', () => {
   function stubCompare() {
     const mock = vi.fn().mockImplementation(async (url: unknown, init?: { body?: string }) => {
       if (String(url) === '/ready') return { ok: true, json: async () => READY }
+      if (String(url) === '/compare/revenue') return Response.json({ years: [2024, 2025], rows: [] })
       const body = JSON.parse(init?.body ?? '{}')
       const meta = {
         question: body.question, answer: `${body.year}年营收1,708.99亿元。`,
@@ -495,6 +496,7 @@ describe('App 双年对比', () => {
     render(<App />)
     await act(async () => {})
     fireEvent.click(screen.getByRole('button', { name: '双年对比' }))
+    await screen.findByRole('table', { name: '同业营收与经营现金流对比' })
     expect(screen.getByLabelText('年报 A')).toHaveValue('2024')
     expect(screen.getByLabelText('年报 B')).toHaveValue('2025')
     expect(screen.getByLabelText('问题')).toHaveValue('营业总收入是多少？主要经营情况如何？')

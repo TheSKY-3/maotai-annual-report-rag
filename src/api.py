@@ -25,6 +25,8 @@ import time
 import uuid
 from dataclasses import asdict
 from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -56,6 +58,14 @@ app.add_middleware(
 )
 
 _search_fn = None
+
+_PEER_REPORT_DIR = PROJECT / "data" / "raw_pdfs"
+_PEER_REVENUE = json.loads(Path(__file__).with_name("peer_revenue.json").read_text(encoding="utf-8"))
+_PEER_REPORTS = {
+    f"{company['company_code']}-{year}": report
+    for company in _PEER_REVENUE["companies"]
+    for year, report in company["reports"].items()
+}
 
 # 单条 JSON 日志；用独立 handler 避免 uvicorn 的前缀破坏 JSON 行。
 _LOGGER = logging.getLogger("rag.api")
@@ -362,6 +372,99 @@ def ready() -> JSONResponse:
                  "api_key_configured": key_configured})
     status_code = 200 if info["status"] in ("ready", "degraded") else 503
     return JSONResponse(info, status_code=status_code)
+
+
+def _yoy_pct(cells: list[dict]) -> str:
+    previous, current = (Decimal(cell["amount_yuan"]) for cell in cells)
+    return f"{(current / previous - 1) * 100:.2f}"
+
+
+def _cash_flow_breakdown(lines: list[dict], sales_receipts: list[dict], cash_flow: list[dict]) -> dict | None:
+    previous_sales, current_sales = sales_receipts
+    sales_label = "销售商品、提供劳务收到的现金"
+    previous_net = Decimal(previous_sales["amount_yuan"])
+    current_net = Decimal(current_sales["amount_yuan"])
+    sales_impact = current_net - previous_net
+
+    # 销售收款的上年数已与最新年报的比较列核对。
+    impacts = [(sales_label, sales_impact, current_sales["page"])]
+    for line in lines:
+        sign = {"inflow": 1, "outflow": -1}[line["direction"]]
+        previous_amount = sign * Decimal(line["prior_yuan"])
+        current_amount = sign * Decimal(line["current_yuan"])
+        previous_net += previous_amount
+        current_net += current_amount
+        impacts.append((line["label"], current_amount - previous_amount, line["page"]))
+
+    reported_nets = tuple(Decimal(cell["amount_yuan"]) for cell in cash_flow)
+    if (previous_net, current_net) != reported_nets:
+        _LOGGER.warning("经营现金流变动明细无法与报表净额对齐：%s", current_sales["source_url"])
+        return None
+
+    impacts.sort(key=lambda item: abs(item[1]), reverse=True)
+    # 保留销售收款，方便从对比表里的销售收款一行接着看。
+    shown = [item for rank, item in enumerate(impacts) if rank < 3 or item[0] == sales_label]
+    total = current_net - previous_net
+    other = total - sum(impact for _, impact, _ in shown)
+
+    report_url = current_sales["source_url"].partition("#")[0]
+    return {
+        "items": [
+            {"label": label, "impact_yuan": f"{impact:.2f}", "year": current_sales["year"],
+             "page": page, "source_url": f"{report_url}#page={page}"}
+            for label, impact, page in shown
+        ],
+        "other_yuan": f"{other:.2f}",
+        "total_yuan": f"{total:.2f}",
+    }
+
+
+# 这两个接口只提供已公开披露的数据，与模型问答使用不同的访问额度。
+@app.get("/compare/revenue")
+def compare_revenue() -> dict:
+    """对比两年营收、经营现金流净额和销售收款，并链接年报原文。"""
+    years = _PEER_REVENUE["years"]
+    rows = []
+    for company in _PEER_REVENUE["companies"]:
+        code = company["company_code"]
+        revenue, cash_flow, sales_receipts = [], [], []
+        breakdown = None
+        for year in years:
+            report_id = f"{code}-{year}"
+            report = _PEER_REPORTS[report_id]
+            source_url = report["url"]
+            if (_PEER_REPORT_DIR / report["filename"]).is_file():
+                source_url = app.url_path_for("peer_revenue_report", report_id=report_id)
+            # 营收和经营现金流净额取自主要会计数据表。
+            source = {"year": year, "page": report["page"],
+                      "source_url": f"{source_url}#page={report['page']}"}
+            revenue.append({**source, "amount_yuan": report["amount_yuan"]})
+            cash_flow.append({**source, "amount_yuan": report["operating_cash_flow_yuan"]})
+            receipts = report["sales_receipts"]
+            sales_receipts.append({**receipts, "year": year,
+                                   "source_url": f"{source_url}#page={receipts['page']}"})
+            if year == years[-1]:
+                note = report["cash_flow_note"]
+                cash_flow_note = {**note, "year": year, "source_url": f"{source_url}#page={note['page']}"}
+                if "cash_flow_lines" in report:
+                    breakdown = _cash_flow_breakdown(report["cash_flow_lines"], sales_receipts, cash_flow)
+        rows.append({"company_code": code, "company_name": company["company_name"],
+                     "revenue": revenue, "yoy_pct": _yoy_pct(revenue),
+                     "operating_cash_flow": cash_flow, "cash_flow_yoy_pct": _yoy_pct(cash_flow),
+                     "sales_receipts": sales_receipts, "sales_receipts_yoy_pct": _yoy_pct(sales_receipts),
+                     "cash_flow_note": cash_flow_note, "cash_flow_breakdown": breakdown})
+    return {"years": years, "rows": rows}
+
+
+@app.get("/compare/revenue/reports/{report_id}", response_class=FileResponse)
+def peer_revenue_report(report_id: str) -> FileResponse:
+    report = _PEER_REPORTS.get(report_id)
+    if report is None:
+        raise HTTPException(404, "未找到对应的年报")
+    path = _PEER_REPORT_DIR / report["filename"]
+    if not path.is_file():
+        raise HTTPException(404, "本地年报文件不存在")
+    return FileResponse(path, media_type="application/pdf")
 
 
 @app.get("/cite_crop")

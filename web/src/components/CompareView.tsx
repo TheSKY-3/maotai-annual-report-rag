@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { answerNumbers, askOnce, YEARS, type AskMeta, type AskOpts } from '../api'
 import AnswerText from './AnswerText'
+import RevenueComparison from './RevenueComparison'
 import SourceCard from './SourceCard'
 
 interface Result {
@@ -44,6 +45,7 @@ export default function CompareView({ backend, apiKey, forceAgent }: {
   const years = [yearA, yearB]
   return (
     <section className="compare">
+      <RevenueComparison />
       <div className="compare-controls">
         <label>年报 A
           <select value={yearA} onChange={e => setYearA(Number(e.target.value))}>

@@ -276,6 +276,40 @@ body { margin: 0; background: var(--paper); }
 
 /* ---- 双年对比 ---- */
 .compare { flex: none; width: 100%; max-width: 1100px; margin: 0 auto; }
+.revenue-comparison {
+  margin-bottom: 18px; padding: 16px 18px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+}
+.revenue-comparison h2 { margin: 0 0 6px; font-size: 18px; }
+.revenue-comparison-scroll { overflow-x: auto; }
+.revenue-comparison table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.revenue-comparison caption { text-align: left; color: var(--muted); font-size: 13px; margin-bottom: 10px; }
+.revenue-comparison th, .revenue-comparison td {
+  padding: 10px 12px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line);
+}
+.revenue-comparison th:first-child { text-align: left; }
+.revenue-comparison thead { background: var(--wash); }
+.revenue-comparison th[scope="rowgroup"] { color: var(--moss-deep); }
+.revenue-comparison th[scope="row"] { font-weight: 500; }
+.revenue-comparison td.cash-flow-note {
+  text-align: left; white-space: normal; color: var(--muted); font-size: 13px; line-height: 1.65;
+}
+.cash-flow-note strong { margin-right: .6em; color: var(--text); }
+.cash-flow-note a { white-space: nowrap; }
+.cash-flow-excerpt { margin-top: 5px; }
+.cash-flow-excerpt summary { cursor: pointer; color: var(--moss-deep); width: fit-content; }
+.cash-flow-excerpt a { display: block; contain: inline-size; }
+.cash-flow-excerpt img { display: block; width: 100%; max-width: 900px; margin-top: 6px; cursor: zoom-in; }
+.cash-flow-breakdown summary { cursor: pointer; color: var(--moss-deep); width: fit-content; }
+.cash-flow-breakdown caption { margin: 8px 0; }
+.cash-flow-breakdown th:first-child { white-space: normal; }
+.cash-flow-breakdown tfoot { font-weight: 600; color: var(--text); background: var(--wash); }
+@media (max-width: 600px) {
+  .revenue-comparison { padding: 12px 10px; }
+  .revenue-comparison th, .revenue-comparison td { padding: 8px 4px; font-size: 13px; }
+}
+.revenue-comparison a { color: var(--moss-deep); text-underline-offset: 3px; }
+.revenue-comparison-error { display: flex; align-items: center; gap: 12px; }
 .compare-controls {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px;
   background: var(--card); border: 1px solid var(--line); border-radius: 12px;

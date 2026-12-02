@@ -1,0 +1,80 @@
+{
+  "years": [2024, 2025],
+  "companies": [
+    {
+      "company_code": "600519",
+      "company_name": "贵州茅台",
+      "reports": {
+        "2024": {
+          "amount_yuan": "170899152276.34",
+          "operating_cash_flow_yuan": "92463692168.43",
+          "sales_receipts": { "amount_yuan": "182645203339.89", "page": 66 },
+          "page": 5,
+          "filename": "moutai_2024.pdf",
+          "url": "https://static.cninfo.com.cn/finalpage/2025-04-03/1222993920.PDF"
+        },
+        "2025": {
+          "amount_yuan": "168838102514.79",
+          "operating_cash_flow_yuan": "61522204989.35",
+          "sales_receipts": { "amount_yuan": "183990403487.80", "page": 64 },
+          "cash_flow_lines": [
+            { "label": "客户存款和同业存放款项净增加额", "direction": "inflow", "prior_yuan": "11060205782.10", "current_yuan": "-5099271966.87", "page": 64 },
+            { "label": "收取利息、手续费及佣金的现金", "direction": "inflow", "prior_yuan": "3122827833.43", "current_yuan": "2525372050.12", "page": 64 },
+            { "label": "收到其他与经营活动有关的现金", "direction": "inflow", "prior_yuan": "3258097705.14", "current_yuan": "4712295194.89", "page": 65 },
+            { "label": "购买商品、接受劳务支付的现金", "direction": "outflow", "prior_yuan": "10824874163.03", "current_yuan": "11450143940.22", "page": 65 },
+            { "label": "客户贷款及垫款净增加额", "direction": "outflow", "prior_yuan": "262376929.65", "current_yuan": "-848113545.25", "page": 65 },
+            { "label": "存放中央银行和同业款项净增加额", "direction": "outflow", "prior_yuan": "-4585245646.29", "current_yuan": "12847265866.72", "page": 65 },
+            { "label": "拆出资金净增加额", "direction": "outflow", "prior_yuan": "-400000000.00", "current_yuan": "-900000000.00", "page": 65 },
+            { "label": "支付利息、手续费及佣金的现金", "direction": "outflow", "prior_yuan": "97061751.28", "current_yuan": "141082631.31", "page": 65 },
+            { "label": "支付给职工及为职工支付的现金", "direction": "outflow", "prior_yuan": "15352541000.17", "current_yuan": "15473458699.70", "page": 65 },
+            { "label": "支付的各项税费", "direction": "outflow", "prior_yuan": "77055621533.11", "current_yuan": "77430597986.28", "page": 65 },
+            { "label": "支付其他与经营活动有关的现金", "direction": "outflow", "prior_yuan": "9015412761.18", "current_yuan": "9012158197.61", "page": 65 }
+          ],
+          "cash_flow_note": {
+            "kind": "company_explanation",
+            "text": "公司将经营现金流净额下降主要归因于控股财务公司吸收的集团成员单位存款减少，以及不可随时支取的同业存款增加。",
+            "page": 6
+          },
+          "page": 6,
+          "filename": "moutai_2025.pdf",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-04-17/1225114741.PDF"
+        }
+      }
+    },
+    {
+      "company_code": "000858",
+      "company_name": "五粮液",
+      "reports": {
+        "2024": {
+          "amount_yuan": "89175178322.70",
+          "operating_cash_flow_yuan": "33939755192.78",
+          "sales_receipts": { "amount_yuan": "101868590728.87", "page": 64 },
+          "page": 7,
+          "filename": "wuliangye_2024.pdf",
+          "url": "https://pdf.dfcfw.com/pdf/H2_AN202504251662335463_1.pdf"
+        },
+        "2025": {
+          "amount_yuan": "40528509770.23",
+          "operating_cash_flow_yuan": "29706259919.13",
+          "sales_receipts": { "amount_yuan": "91400295974.06", "page": 59 },
+          "cash_flow_lines": [
+            { "label": "收到的税费返还", "direction": "inflow", "prior_yuan": "94626847.80", "current_yuan": "31878354.72", "page": 59 },
+            { "label": "收到其他与经营活动有关的现金", "direction": "inflow", "prior_yuan": "2946413228.48", "current_yuan": "2982189922.58", "page": 59 },
+            { "label": "购买商品、接受劳务支付的现金", "direction": "outflow", "prior_yuan": "21471357324.45", "current_yuan": "19575747032.10", "page": 59 },
+            { "label": "支付给职工以及为职工支付的现金", "direction": "outflow", "prior_yuan": "8160223972.99", "current_yuan": "8202043064.90", "page": 59 },
+            { "label": "支付的各项税费", "direction": "outflow", "prior_yuan": "34415656693.45", "current_yuan": "30797656038.37", "page": 59 },
+            { "label": "支付其他与经营活动有关的现金", "direction": "outflow", "prior_yuan": "6922637621.48", "current_yuan": "6132658196.86", "page": 60 }
+          ],
+          "cash_flow_note": {
+            "kind": "reported_figures",
+            "text": "经营活动现金流入同比下降 10.00%，现金流出同比下降 8.82%。公司在本节未单列经营现金流净额下降的原因。",
+            "page": 17
+          },
+          "page": 7,
+          "filename": "wuliangye_2025.pdf",
+          "url": "https://pdf.dfcfw.com/pdf/H2_AN202604301821851584_1.pdf"
+        }
+      }
+    }
+  ]
+}
