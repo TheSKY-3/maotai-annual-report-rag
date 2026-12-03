@@ -211,7 +211,6 @@ export default function App() {
           {mode === 'interim' ? (
             <header className="page-head interim-page-head">
               <h1>财报对比</h1>
-              <p className="tagline">对比贵州茅台和五粮液的上半年经营现金流，查看报表原页。</p>
             </header>
           ) : (
             <header className="page-head">

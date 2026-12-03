@@ -70,22 +70,23 @@ export function cashFlowReportHtml(
 <title>${text(title)}</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#f1f3ec;color:#20271d;font:14px/1.65 "Microsoft YaHei",system-ui,sans-serif}
-main{max-width:760px;margin:24px auto;padding:34px;background:#fff;border-top:5px solid #476044}
-header{padding-bottom:16px;border-bottom:1px solid #d8ded2}
+body{margin:0;background:#f6f8fc;color:#18253b;font:14px/1.65 Inter,"Microsoft YaHei",system-ui,sans-serif}
+main{max-width:760px;margin:24px auto;padding:34px;background:#fff;border-top:4px solid #2055bb}
+header{padding-bottom:16px;border-bottom:1px solid #dce4f0}
 h1,h2,p{margin:0}
 h1{margin:4px 0;font-size:clamp(23px,5vw,33px);line-height:1.22}
 h2{font-size:17px;margin-bottom:6px}
 section{margin-top:19px}
-.status{font-size:13px;font-weight:700;color:#3c553b}
-.question,.note{color:#52604e;font-size:13px}
-.summary{background:#edf2e8;border-left:3px solid #587652;padding:13px 16px}
+.status{font-size:13px;font-weight:700;color:#17345d}
+.question,.note{color:#53627a;font-size:13px}
+.summary{background:#eff4fc;border-left:3px solid #b69455;padding:13px 16px}
 .summary p,dd{white-space:pre-wrap;overflow-wrap:anywhere}
 .table{overflow:auto}
 table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #d8ded2;white-space:nowrap}
-thead{background:#f3f5ef}
-a{color:#365d41;text-underline-offset:3px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #dce4f0;white-space:nowrap}
+:is(th,td):nth-child(n+2):nth-child(-n+4){text-align:right}
+thead{background:#eff4fc}
+a{color:#2055bb;text-underline-offset:3px}
 .note{margin-top:6px}
 dl{margin:0;display:grid;gap:6px}
 dt{font-weight:700} dd{margin:0}

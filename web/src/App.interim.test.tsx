@@ -60,6 +60,8 @@ it('补齐中报，对比并复制带原文的周报摘要，再进入追问', a
   expect(await screen.findByText('缺少中报')).toBeVisible()
   const compare = screen.getByRole('button', { name: '查看现金流对比' })
   expect(compare).toBeDisabled()
+  expect(screen.queryByRole('textbox', { name: '巨潮资讯 PDF 直链' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '补充财报' }))
 
   fireEvent.change(screen.getByRole('textbox', { name: '巨潮资讯 PDF 直链' }), {
     target: { value: wuliangye.source_url },
@@ -73,6 +75,7 @@ it('补齐中报，对比并复制带原文的周报摘要，再进入追问', a
   expect(within(table).getByText('2025 年上半年')).toBeVisible()
   expect(within(table).getByText('-21.54')).toBeVisible()
   expect(within(table).getByText('-106.92%')).toBeVisible()
+  expect(within(table).getByText('转负')).toBeVisible()
   expect(within(table).getByRole('link', { name: '五粮液中报原文 P42' }))
     .toHaveAttribute('href', '/reports/interim/wuliangye/pdf#page=42')
 
@@ -111,4 +114,27 @@ it('补齐中报，对比并复制带原文的周报摘要，再进入追问', a
   fireEvent.click(screen.getByRole('button', { name: '继续问现金流' }))
   expect(screen.getByRole('textbox', { name: '输入财报问题' }))
     .toHaveValue('贵州茅台和五粮液 2026 年中报的经营现金流净额分别比上年同期多或少多少亿元？')
+})
+
+it('已有两份最近中报时打开首页即展示现金流表', async () => {
+  const reports = [
+    { id: 'a', company_code: '600519', company_name: '贵州茅台', year: 2026 },
+    { id: 'b', company_code: '000858', company_name: '五粮液', year: 2026 },
+  ]
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url === '/reports/interim') return Response.json(reports)
+    if (url === '/reports/followups') return Response.json([])
+    if (url === '/conversations') return Response.json({ conversations: [] })
+    if (url === '/ask') return Response.json({
+      refused: false, sources: [], comparison: { period: 'interim', years: [2025, 2026], rows: [] },
+    })
+    return Response.json({ backend: 'ollama' })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  render(<App />)
+  expect(await screen.findByRole('table', { name: '合并经营现金流净额' })).toBeVisible()
+  expect(fetchMock.mock.calls.filter(([url]) => url === '/ask')).toHaveLength(1)
+  expect(screen.queryByRole('button', { name: '云端 DeepSeek' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '生成模型' }))
+  expect(screen.getByRole('button', { name: '云端 DeepSeek' })).toBeVisible()
 })

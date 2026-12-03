@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { YEARS, type ConversationSummary, type ReadyInfo } from '../api'
 import ConversationHistory from './ConversationHistory'
 
@@ -30,14 +31,11 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
   onDeleteChat?: (id: string) => void
 }) {
   const hasKey = !!apiKey.trim() || !!ready?.api_key_configured
+  const [showModels, setShowModels] = useState(false)
   return (
     <aside className="sidebar">
       <div className="brand">
-        <div className="seal">溯</div>
-        <div>
-          <div className="brand-name">年报问答</div>
-          <div className="brand-sub">证据可溯 · EVIDENCE</div>
-        </div>
+        <div className="brand-name">白酒财报研究</div>
         <button className="side-collapse" onClick={onCollapse} aria-label="收起侧栏" title="收起侧栏">«</button>
       </div>
 
@@ -67,36 +65,35 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
         </label>
       )}
 
-      <p className="side-label">生成模型</p>
-      <div className="seg">
-        <button aria-pressed={backend === 'cloud'} onClick={() => onBackend('cloud')}>云端 DeepSeek</button>
-        <button aria-pressed={backend === 'ollama'} onClick={() => onBackend('ollama')}>本地 Ollama</button>
+      {mode === 'interim'
+        ? <button type="button" className="side-model-toggle" aria-expanded={showModels}
+            aria-controls="side-model-settings" onClick={() => setShowModels(open => !open)}>生成模型</button>
+        : <p className="side-label">生成模型</p>}
+      <div id="side-model-settings" className="side-model-settings" hidden={mode === 'interim' && !showModels}>
+        <div className="seg">
+          <button aria-pressed={backend === 'cloud'} onClick={() => onBackend('cloud')}>云端 DeepSeek</button>
+          <button aria-pressed={backend === 'ollama'} onClick={() => onBackend('ollama')}>本地 Ollama</button>
+        </div>
+        {backend === 'cloud' ? (
+          <>
+            <span className={`conn-pill${hasKey ? '' : ' off'}`}>
+              <span className="dot" />
+              {hasKey ? 'DeepSeek 已连接' : '待填 Key · 当前不可用'}
+            </span>
+            <label className="side-field">DeepSeek API Key
+              <input type="password" value={apiKey} placeholder="sk-…（留空则用环境变量）"
+                onChange={e => onApiKey(e.target.value)} />
+            </label>
+            <p className="side-caption">没有 Key？到 platform.deepseek.com 申请，一次问答约 ¥0.005。</p>
+          </>
+        ) : (
+          <>
+            <span className="conn-pill"><span className="dot" />本地 Ollama · 离线零成本</span>
+            <p className="side-caption">需要本机运行 Ollama（qwen3:4b）。完全离线、零成本。</p>
+          </>
+        )}
+        {mode === 'interim' && <p className="side-caption">用于生成复核建议和一页报告。</p>}
       </div>
-
-      {backend === 'cloud' ? (
-        <>
-          <span className={`conn-pill${hasKey ? '' : ' off'}`}>
-            <span className="dot" />
-            {hasKey ? 'DeepSeek 已连接' : '待填 Key · 当前不可用'}
-          </span>
-          <label className="side-field">DeepSeek API Key
-            <input
-              type="password"
-              value={apiKey}
-              placeholder="sk-…（留空则用环境变量）"
-              onChange={e => onApiKey(e.target.value)}
-            />
-          </label>
-          <p className="side-caption">没有 Key？到 platform.deepseek.com 申请，一次问答约 ¥0.005。</p>
-        </>
-      ) : (
-        <>
-          <span className="conn-pill"><span className="dot" />本地 Ollama · 离线零成本</span>
-          <p className="side-caption">需要本机运行 Ollama（qwen3:4b）。完全离线、零成本。</p>
-        </>
-      )}
-
-      {mode === 'interim' && <p className="side-caption">点击生成复核建议时使用。</p>}
       {mode !== 'interim' && <>
       <label className="side-check">
         <input

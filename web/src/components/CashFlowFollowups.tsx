@@ -185,7 +185,7 @@ function ReviewDecision({ item, latest, busy, onSave, modelSettings }: {
     <>
       {saved && <p className="followup-decision"><strong>{ACTIONS[saved.action]}</strong> · {saved.reason}</p>}
       <div className="interim-actions">
-        <button className="interim-secondary" type="button" disabled={busy !== null || generating}
+        <button className="compare-run" type="button" disabled={busy !== null || generating}
           aria-expanded={showReport} onClick={openReport}>生成一页报告</button>
         <button className="interim-secondary" type="button" disabled={busy !== null || generating}
           onClick={() => void generateAdvice()}>

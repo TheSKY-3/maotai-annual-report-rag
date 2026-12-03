@@ -567,13 +567,13 @@ describe('App 双年对比', () => {
   })
 })
 
-describe('App 品牌印记（描述性命名、不含商标字）', () => {
-  it('印章用「溯」字、产品名「年报问答」，不出现「茅」与「审计卷宗」', async () => {
+describe('App 产品标题', () => {
+  it('侧栏直接显示「白酒财报研究」', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => READY }))
     renderChat()
     await act(async () => {})
-    expect(screen.getByText('溯')).toHaveClass('seal')
-    expect(screen.getByText('年报问答')).toHaveClass('brand-name')
+    expect(screen.queryByText('溯')).toBeNull()
+    expect(screen.getByText('白酒财报研究')).toHaveClass('brand-name')
     expect(screen.getByText('年报问答 · 证据可溯')).toBeInTheDocument()
     expect(screen.queryByText('茅')).toBeNull()
     expect(screen.queryByText(/审计卷宗/)).toBeNull()

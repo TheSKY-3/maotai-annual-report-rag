@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
   askOnce, importInterimReport, listInterimReports, type AskMeta, type InterimReport, type PeerComparison, type ReviewModelSettings,
 } from '../api'
@@ -12,6 +12,10 @@ const COMPANIES = [
 ]
 
 const amountFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+function latestReportYear(reports: InterimReport[]) {
+  return reports.length ? Math.max(...reports.map(report => report.year)) : new Date().getFullYear()
+}
 
 function weeklySummary(comparison: PeerComparison): string {
   return comparison.rows.map(row => {
@@ -58,20 +62,42 @@ export default function InterimReports({ onAsk, modelSettings }: {
   const [comparisonError, setComparisonError] = useState('')
   const [result, setResult] = useState<AskMeta | null>(null)
   const [showDisclosures, setShowDisclosures] = useState(false)
+  const [showImport, setShowImport] = useState(false)
+
+  const runComparison = useCallback(async (subject: string, signal?: AbortSignal) => {
+    setResult(null)
+    setComparisonError('')
+    setShowDisclosures(false)
+    setComparing(true)
+    try {
+      const answer = await askOnce(subject + '的合并经营现金流净额同比变化的原因是什么？', undefined, signal)
+      if (signal?.aborted) return
+      if (answer.refused || !answer.comparison) setComparisonError(answer.answer)
+      else setResult(answer)
+    } catch {
+      if (!signal?.aborted) setComparisonError('暂时无法读取对比结果，请重试。')
+    } finally {
+      if (!signal?.aborted) setComparing(false)
+    }
+  }, [])
 
   useEffect(() => {
     const request = new AbortController()
     void listInterimReports(request.signal)
-      .then(list => { if (!request.signal.aborted) setReports(list) })
+      .then(list => {
+        if (request.signal.aborted) return
+        setReports(list)
+        const year = latestReportYear(list)
+        if (COMPANIES.every(company => list.some(report => report.year === year && report.company_code === company.code))) {
+          void runComparison(COMPANIES.map(company => company.name).join('和') + ' ' + year + ' 年中报', request.signal)
+        }
+      })
       .catch(() => { if (!request.signal.aborted) setLoadFailed(true) })
       .finally(() => { if (!request.signal.aborted) setLoading(false) })
     return () => request.abort()
-  }, [])
+  }, [runComparison])
 
-  const defaultYear = reports.length
-    ? Math.max(...reports.map(report => report.year))
-    : new Date().getFullYear()
-  const year = yearInput ?? String(defaultYear)
+  const year = yearInput ?? String(latestReportYear(reports))
   const validYear = /^20\d{2}$/.test(year)
   const companies = COMPANIES.map(company => ({
     ...company,
@@ -99,29 +125,12 @@ export default function InterimReports({ onAsk, modelSettings }: {
       setReports(current => [report, ...current.filter(item => item.id !== report.id)])
       setNotice(report.company_name + ' ' + report.year + ' 年中报已导入。')
       setUrl('')
+      setShowImport(false)
       clearResult()
     } catch (problem) {
       setImportError(problem instanceof Error ? problem.message : '导入失败，请检查链接后重试。')
     } finally {
       setImporting(false)
-    }
-  }
-
-  async function compare() {
-    if (!canCompare) return
-    clearResult()
-    setComparing(true)
-    try {
-      const answer = await askOnce(subject + '的合并经营现金流净额同比变化的原因是什么？')
-      if (answer.refused || !answer.comparison) {
-        setComparisonError(answer.answer)
-      } else {
-        setResult(answer)
-      }
-    } catch {
-      setComparisonError('暂时无法读取对比结果，请重试。')
-    } finally {
-      setComparing(false)
     }
   }
 
@@ -136,16 +145,15 @@ export default function InterimReports({ onAsk, modelSettings }: {
   })
   return (
     <main className="interim-workbench">
-      <div className="interim-setup">
-        <section className="interim-card" aria-labelledby="coverage-heading">
-          <h2 id="coverage-heading">选择对比范围</h2>
+      <section className="interim-setup" aria-label="选择对比范围">
+        <div className="interim-toolbar">
           <label className="interim-period">中报年份
-            <input type="number" min="2000" max="2099" step="1" value={year} disabled={comparing}
+            <input type="number" min="2000" max="2099" step="1" value={year} disabled={loading || comparing || importing}
               onChange={event => { setYearInput(event.target.value); clearResult() }} />
           </label>
-          <fieldset className="interim-companies" disabled={comparing}>
+          <fieldset className="interim-companies" disabled={loading || comparing || importing}>
             <legend>公司</legend>
-            {companies.map(company => (
+            <div className="interim-company-list">{companies.map(company => (
               <div className="interim-company" key={company.code}>
                 <label>
                   <input type="checkbox" checked={selected.includes(company.code)}
@@ -159,18 +167,23 @@ export default function InterimReports({ onAsk, modelSettings }: {
                   ? <span className="interim-available">已导入</span>
                   : <span className="interim-missing">{loading ? '查询中…' : loadFailed ? '状态待确认' : '缺少中报'}</span>)}
               </div>
-            ))}
+            ))}</div>
           </fieldset>
-          <button className="compare-run" type="button" disabled={!canCompare} onClick={() => void compare()}>
-            {comparing ? '正在对比…' : '查看现金流对比'}
-          </button>
-          {!loading && loadFailed && <p className="error" role="alert">无法读取已有中报，请刷新页面重试。</p>}
-          {!loading && validYear && missing.length > 0 && !loadFailed && (
-            <p className="interim-note">请导入{missing.join('、')}的 {year} 年中报。</p>
-          )}
-        </section>
-        <section className="interim-card" aria-labelledby="import-heading">
-          <h2 id="import-heading">补充财报</h2>
+          <div className="interim-actions interim-toolbar-actions">
+            <button className="compare-run" type="button" disabled={!canCompare}
+              onClick={() => void runComparison(subject)}>
+              {comparing ? '正在对比…' : '查看现金流对比'}
+            </button>
+            <button className="interim-secondary" type="button" aria-expanded={showImport}
+              aria-controls="interim-import-panel" onClick={() => setShowImport(open => !open)}>补充财报</button>
+          </div>
+        </div>
+        {!loading && loadFailed && <p className="error" role="alert">无法读取已有中报，请刷新页面重试。</p>}
+        {!loading && validYear && missing.length > 0 && !loadFailed && (
+          <p className="interim-note">请导入{missing.join('、')}的 {year} 年中报。</p>
+        )}
+        {notice && <p className="interim-note interim-available" role="status">{notice}</p>}
+        <section id="interim-import-panel" className="interim-card interim-import-panel" aria-label="补充财报" hidden={!showImport}>
           <p className="interim-note">在巨潮资讯打开贵州茅台或五粮液的半年度报告完整版，复制 PDF 地址。</p>
           <form className="interim-import" onSubmit={event => void submit(event)}>
             <label>巨潮资讯 PDF 直链
@@ -182,10 +195,9 @@ export default function InterimReports({ onAsk, modelSettings }: {
             </button>
           </form>
           <a href="https://www.cninfo.com.cn/" target="_blank" rel="noopener noreferrer">查找巨潮资讯公告 ↗</a>
-          {notice && <p className="interim-available" role="status">{notice}</p>}
           {importError && <p className="error" role="alert">{importError}</p>}
         </section>
-      </div>
+      </section>
 
       {comparisonError && <p className="error" role="alert">{comparisonError}</p>}
       {comparison && (
@@ -202,7 +214,7 @@ export default function InterimReports({ onAsk, modelSettings }: {
             </div>
           </div>
           <div className="interim-table-scroll" tabIndex={0} role="region" aria-label="现金流对比表">
-            <table className="interim-table" aria-labelledby="results-heading">
+            <table className="interim-table interim-comparison" aria-labelledby="results-heading">
               <thead>
                 <tr>
                   <th scope="col">公司</th>
@@ -214,16 +226,22 @@ export default function InterimReports({ onAsk, modelSettings }: {
               <tbody>
                 {comparison.rows.map(row => {
                   const cell = row.cells[row.cells.length - 1]
+                  const previousAmount = Number(row.cells[0].amount_yuan)
+                  const currentAmount = Number(cell.amount_yuan)
                   const source = result?.sources.find(item => item.company_code === row.company_code && item.page === cell.page)
                   const yoy = row.yoy_pct === null ? null : Number(row.yoy_pct)
                   return (
                     <tr key={row.company_code}>
                       <th scope="row">{row.company_name}</th>
                       {row.cells.map(value => (
-                        <td key={value.year}>{amountFormat.format(Number(value.amount_yuan) / 100_000_000)}</td>
+                        <td key={value.year} className={value.year === cell.year ? 'interim-current' : undefined}>
+                          {amountFormat.format(Number(value.amount_yuan) / 100_000_000)}
+                        </td>
                       ))}
                       <td className={yoy === null || yoy === 0 ? undefined : yoy < 0 ? 'interim-down' : 'interim-available'}>
-                        {yoy === null ? '—' : (yoy > 0 ? '+' : '') + row.yoy_pct + '%'}
+                        <span>{yoy === null ? '—' : (yoy > 0 ? '+' : '') + row.yoy_pct + '%'}</span>
+                        {previousAmount > 0 && currentAmount < 0 && <span className="interim-turn">转负</span>}
+                        {previousAmount < 0 && currentAmount > 0 && <span className="interim-turn">转正</span>}
                       </td>
                       <td>
                         <a href={source?.report_url ?? cell.public_source_url} target="_blank" rel="noopener noreferrer"
