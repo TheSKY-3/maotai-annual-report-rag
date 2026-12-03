@@ -30,11 +30,14 @@ from typing import Literal
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from openai import OpenAI
+from openai import APIConnectionError, APIError, AuthenticationError, OpenAI
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from src import cite_locate, cost, interim_reports, peer_cash_flow, peer_compare, report_investigation, usage
+from src import (
+    cash_flow_followups, cite_locate, cost, interim_reports, peer_cash_flow, peer_compare,
+    report_investigation, review_advice, usage,
+)
 from src.config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, GEN_MODEL,
                         OLLAMA_BASE_URL, PROJECT, YEARS)
 from src.pipeline import get_search, index_status
@@ -201,9 +204,18 @@ class ComparisonCell(BaseModel):
 class ComparisonRow(BaseModel):
     company_code: str
     company_name: str
+    report_id: str | None = None
     metric: str
     cells: list[ComparisonCell]
     yoy_pct: str | None
+
+
+class ComparisonDisclosure(BaseModel):
+    company_code: str
+    page: int
+    text: str
+    report_url: str
+    public_source_url: str
 
 
 class PeerComparison(BaseModel):
@@ -211,6 +223,7 @@ class PeerComparison(BaseModel):
     rows: list[ComparisonRow]
     conclusion: str
     period: Literal["interim"] | None = None
+    disclosures: list[ComparisonDisclosure] | None = None
 
 
 class AskResponse(BaseModel):
@@ -292,6 +305,7 @@ def _guard(request: Request) -> None:
 
 # P1 会话持久化：单用户/同浏览器/匿名会话号 cookie；存储接口化，P3 换 Redis。
 SESSION_COOKIE = "maotai_session"
+FOLLOWUP_SESSION_COOKIE = "maotai_followup_session"
 _SESSION_MAX_AGE = 31536000  # 1 年
 _STORE_PATH = PROJECT / "data" / "conversations.db"
 _store = None
@@ -305,14 +319,21 @@ def _get_store() -> SqliteConversationStore:
     return _store
 
 
-def get_session(request: Request, response: Response) -> str:
-    """读匿名会话号 cookie；没有则发一个（P1 无登录，P2 换 user_id）。"""
-    sid = request.cookies.get(SESSION_COOKIE)
+def _read_or_create_session(request: Request, response: Response, cookie: str, path: str) -> str:
+    sid = request.cookies.get(cookie)
     if not sid:
         sid = uuid.uuid4().hex
-        response.set_cookie(SESSION_COOKIE, sid, max_age=_SESSION_MAX_AGE,
-                            httponly=True, samesite="lax", path="/")
+        response.set_cookie(cookie, sid, max_age=_SESSION_MAX_AGE, httponly=True, samesite="lax", path=path)
     return sid
+
+
+def get_session(request: Request, response: Response) -> str:
+    """读匿名会话号 cookie；没有则发一个（P1 无登录，P2 换 user_id）。"""
+    return _read_or_create_session(request, response, SESSION_COOKIE, "/")
+
+
+def get_followup_session(request: Request, response: Response) -> str:
+    return _read_or_create_session(request, response, FOLLOWUP_SESSION_COOKIE, "/reports/followups")
 
 
 def _owned(conversation_id: str, sid: str) -> None:
@@ -530,6 +551,94 @@ def interim_report_pdf(report_id: str) -> FileResponse:
     if interim_reports.find_report(report_id) is None:
         raise HTTPException(404, "未找到对应的中报")
     return FileResponse(interim_reports.report_path(report_id), media_type="application/pdf")
+
+
+class FollowupRequest(BaseModel):
+    report_id: str = Field(min_length=1, max_length=120)
+    metric: Literal["sales_cash", "operating_cash_flow"]
+    question: str = Field(max_length=240, pattern=r"\S")
+
+
+class FollowupDecisionRequest(BaseModel):
+    report_id: str = Field(min_length=1, max_length=120)
+    action: Literal["review_forecast", "monitor", "close"]
+    reason: str = Field(max_length=500, pattern=r"\S")
+
+
+class FollowupAdviceRequest(BaseModel):
+    report_id: str = Field(min_length=1, max_length=120)
+    backend: Literal["cloud", "ollama"] | None = None
+    api_key: str | None = Field(default=None, max_length=512, repr=False)
+
+
+@app.get("/reports/followups")
+def list_cash_flow_followups(request: Request, _=Depends(_guard)):
+    sid = request.cookies.get(FOLLOWUP_SESSION_COOKIE)
+    return cash_flow_followups.list_items(sid) if sid else []
+
+
+@app.post("/reports/followups", status_code=201)
+def add_cash_flow_followup(req: FollowupRequest, sid: str = Depends(get_followup_session), _=Depends(_guard)):
+    try:
+        return cash_flow_followups.create_item(sid, req.report_id, req.metric, req.question.strip())
+    except cash_flow_followups.NotFound as error:
+        raise HTTPException(404, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+@app.post("/reports/followups/quarterly", response_model=interim_reports.InterimReport)
+def import_quarterly_report(req: InterimImportRequest, _=Depends(_guard)):
+    try:
+        return interim_reports.import_report(req.url, quarterly=True)
+    except interim_reports.DownloadError as error:
+        raise HTTPException(502, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+@app.get("/reports/followups/quarterly/{report_id}/pdf", response_class=FileResponse)
+def quarterly_report_pdf(report_id: str) -> FileResponse:
+    if interim_reports.find_report(report_id, quarterly=True) is None:
+        raise HTTPException(404, "未找到对应的三季报")
+    return FileResponse(interim_reports.report_path(report_id, quarterly=True), media_type="application/pdf")
+
+
+@app.post("/reports/followups/{item_id}/advice")
+def draft_cash_flow_advice(item_id: str, req: FollowupAdviceRequest,
+                           sid: str = Depends(get_followup_session), _=Depends(_guard)):
+    try:
+        item = cash_flow_followups.item_for_review(sid, item_id, req.report_id)
+        key = req.api_key.strip() if req.api_key else None
+        if req.backend == "cloud" and not (key or os.environ.get("DEEPSEEK_API_KEY")):
+            raise HTTPException(422, "请在侧栏填写 DeepSeek API Key，或选择本地 Ollama。")
+        client, model = _resolve(key, None, req.backend)
+        draft = review_advice.generate(client, model, item)
+        cash_flow_followups.item_for_review(sid, item_id, req.report_id)
+        return draft
+    except cash_flow_followups.NotFound as error:
+        raise HTTPException(404, str(error)) from error
+    except cash_flow_followups.EvidenceChanged as error:
+        raise HTTPException(409, str(error)) from error
+    except AuthenticationError as error:
+        raise HTTPException(502, "模型服务未通过认证，请检查 API Key。") from error
+    except APIConnectionError as error:
+        raise HTTPException(502, "模型服务暂时连不上，请检查所选服务是否已启动。") from error
+    except APIError as error:
+        raise HTTPException(502, "模型服务暂时无法生成复核建议，请稍后重试。") from error
+    except ValueError as error:
+        raise HTTPException(502, "模型未给出可核对的复核建议，请重试。") from error
+
+
+@app.put("/reports/followups/{item_id}/decision")
+def save_cash_flow_decision(item_id: str, req: FollowupDecisionRequest,
+                            sid: str = Depends(get_followup_session), _=Depends(_guard)):
+    try:
+        return cash_flow_followups.record_decision(sid, item_id, req.report_id, req.action, req.reason.strip())
+    except cash_flow_followups.NotFound as error:
+        raise HTTPException(404, str(error)) from error
+    except cash_flow_followups.EvidenceChanged as error:
+        raise HTTPException(409, str(error)) from error
 
 
 @app.post("/ask", response_model=AskResponse)

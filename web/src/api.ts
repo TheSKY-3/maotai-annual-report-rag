@@ -154,7 +154,15 @@ export interface ComparisonExportRow {
 export interface PeerComparison {
   years: number[]
   period?: 'interim' | null
+  disclosures?: {
+    company_code: string
+    page: number
+    text: string
+    report_url: string
+    public_source_url: string
+  }[] | null
   rows: (Omit<ComparisonExportRow, 'cells'> & {
+    report_id?: string | null
     company_code: string
     cells: { year: number; page: number; amount_yuan: string; public_source_url: string }[]
   })[]
@@ -280,6 +288,94 @@ export async function importInterimReport(url: string): Promise<InterimReport> {
     throw new Error(typeof body?.detail === 'string' ? body.detail : '导入失败，请检查链接后重试。')
   }
   return resp.json()
+}
+
+export type FollowupMetric = 'sales_cash' | 'operating_cash_flow'
+export type FollowupAction = 'review_forecast' | 'monitor' | 'close'
+export type ReviewModelSettings = Pick<AskOpts, 'backend' | 'api_key'>
+
+export interface FollowupCitation {
+  page: number
+  report_url: string
+  public_source_url: string
+}
+
+export interface FollowupEvidence extends FollowupCitation {
+  report_id: string
+  current_yuan: string
+  previous_yuan: string
+  yoy_pct: string | null
+}
+
+export interface FollowupDecision {
+  report_id: string
+  action: FollowupAction
+  reason: string
+  saved_at: string
+  evidence_url: string
+}
+
+export interface FollowupAdvice {
+  report_id: string
+  action: FollowupAction | null
+  reason: string
+  next_step: string
+  reassess_when: string
+  evidence: (FollowupCitation & { id: string; label: string })[]
+  quarter_delta: Pick<FollowupEvidence, 'current_yuan' | 'previous_yuan' | 'yoy_pct'>
+}
+
+export interface CashFlowFollowup {
+  id: string
+  company_code: string
+  company_name: string
+  year: number
+  metric: FollowupMetric
+  question: string
+  baseline: FollowupEvidence
+  latest: FollowupEvidence | null
+  disclosure: (FollowupCitation & { text: string }) | null
+  status: 'awaiting_report' | 'awaiting_decision' | 'reviewed'
+  decisions: FollowupDecision[]
+}
+
+const FOLLOWUP_ROOT = '/reports/followups'
+
+async function followupRequest<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(FOLLOWUP_ROOT + path, options)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new Error(typeof body?.detail === 'string' ? body.detail : '暂时无法更新跟踪事项，请重试。')
+  }
+  return response.json()
+}
+
+export function listCashFlowFollowups(signal?: AbortSignal): Promise<CashFlowFollowup[]> {
+  return followupRequest('', { signal })
+}
+
+export function createCashFlowFollowup(reportId: string, metric: FollowupMetric, question: string): Promise<CashFlowFollowup> {
+  return followupRequest('', {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ report_id: reportId, metric, question }),
+  })
+}
+
+export function importQuarterlyReport(url: string): Promise<InterimReport> {
+  return followupRequest('/quarterly', {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ url }),
+  })
+}
+
+export function saveCashFlowDecision(itemId: string, reportId: string, action: FollowupAction, reason: string): Promise<CashFlowFollowup> {
+  return followupRequest('/' + encodeURIComponent(itemId) + '/decision', {
+    method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ report_id: reportId, action, reason }),
+  })
+}
+
+export function generateCashFlowAdvice(itemId: string, reportId: string, settings: ReviewModelSettings): Promise<FollowupAdvice> {
+  return followupRequest('/' + encodeURIComponent(itemId) + '/advice', {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ report_id: reportId, ...settings }),
+  })
 }
 
 /** P1 会话持久化客户端；cookie 同源自动带，失败由调用方兜底。 */

@@ -222,7 +222,8 @@ export default function App() {
           )}
 
           <div hidden={mode !== 'interim'}>
-            <InterimReports onAsk={continueFromReport} />
+            <InterimReports onAsk={continueFromReport}
+              modelSettings={{ backend, api_key: backend === 'cloud' ? apiKey.trim() || undefined : undefined }} />
           </div>
 
           {mode === 'chat' && (

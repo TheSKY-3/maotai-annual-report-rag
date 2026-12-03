@@ -1,5 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { askOnce, importInterimReport, listInterimReports, type AskMeta, type InterimReport } from '../api'
+import {
+  askOnce, importInterimReport, listInterimReports, type AskMeta, type InterimReport, type PeerComparison, type ReviewModelSettings,
+} from '../api'
+import CashFlowFollowups from './CashFlowFollowups'
+import CopyTextButton from './CopyTextButton'
 import ExcelCopy from './ExcelCopy'
 
 const COMPANIES = [
@@ -9,7 +13,38 @@ const COMPANIES = [
 
 const amountFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-export default function InterimReports({ onAsk }: { onAsk: (question: string) => void }) {
+function weeklySummary(comparison: PeerComparison): string {
+  return comparison.rows.map(row => {
+    const [previous, current] = row.cells
+    const previousAmount = Number(previous.amount_yuan)
+    const currentAmount = Number(current.amount_yuan)
+    const amount = amountFormat.format(currentAmount / 100_000_000)
+    const rate = row.yoy_pct
+    let change = '上年同期为零，同比百分比不适用'
+    if (rate !== null) {
+      const direction = currentAmount < previousAmount ? '下降' : currentAmount > previousAmount ? '增长' : '变动'
+      change = '同比' + direction + ' ' + rate.replace(/^-/, '') + '%'
+      if (previousAmount < 0) change += '（按上年同期净额绝对值计算）'
+    }
+    if (previousAmount > 0 && currentAmount < 0) change += '，由正转负'
+    if (previousAmount < 0 && currentAmount > 0) change += '，由负转正'
+
+    const disclosure = comparison.disclosures?.find(item => item.company_code === row.company_code)
+    const lines = [
+      current.year + ' 年上半年，' + row.company_name + '合并经营现金流净额为 ' + amount + ' 亿元，' + change + '。',
+      disclosure ? '公司披露「' + disclosure.text + '」' : '中报中暂未定位到可核对的原因说明。',
+      '金额原文（第 ' + current.page + ' 页） ' + current.public_source_url,
+    ]
+    if (disclosure) {
+      lines.push('原因原文（第 ' + disclosure.page + ' 页） ' + disclosure.public_source_url)
+    }
+    return lines.join('\n')
+  }).join('\n\n')
+}
+
+export default function InterimReports({ onAsk, modelSettings }: {
+  onAsk: (question: string) => void; modelSettings: ReviewModelSettings
+}) {
   const [reports, setReports] = useState<InterimReport[]>([])
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -22,6 +57,7 @@ export default function InterimReports({ onAsk }: { onAsk: (question: string) =>
   const [comparing, setComparing] = useState(false)
   const [comparisonError, setComparisonError] = useState('')
   const [result, setResult] = useState<AskMeta | null>(null)
+  const [showDisclosures, setShowDisclosures] = useState(false)
 
   useEffect(() => {
     const request = new AbortController()
@@ -49,6 +85,7 @@ export default function InterimReports({ onAsk }: { onAsk: (question: string) =>
   function clearResult() {
     setResult(null)
     setComparisonError('')
+    setShowDisclosures(false)
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -75,7 +112,7 @@ export default function InterimReports({ onAsk }: { onAsk: (question: string) =>
     clearResult()
     setComparing(true)
     try {
-      const answer = await askOnce(subject + '的合并经营现金流净额同比变化如何？')
+      const answer = await askOnce(subject + '的合并经营现金流净额同比变化的原因是什么？')
       if (answer.refused || !answer.comparison) {
         setComparisonError(answer.answer)
       } else {
@@ -89,6 +126,14 @@ export default function InterimReports({ onAsk }: { onAsk: (question: string) =>
   }
 
   const comparison = result?.comparison
+  const candidates = (comparison?.rows ?? []).flatMap(row => {
+    const latest = row.cells.at(-1)
+    if (!row.report_id || !latest?.public_source_url) return []
+    return [{
+      id: row.report_id, company_code: row.company_code, company_name: row.company_name,
+      year: latest.year, source_url: latest.public_source_url.split('#')[0],
+    }]
+  })
   return (
     <main className="interim-workbench">
       <div className="interim-setup">
@@ -150,7 +195,11 @@ export default function InterimReports({ onAsk }: { onAsk: (question: string) =>
               <h2 id="results-heading">合并经营现金流净额</h2>
               <p className="interim-note">金额单位为亿元。本期和上年同期数据均来自各公司 {year} 年中报。</p>
             </div>
-            <ExcelCopy years={comparison.years} rows={comparison.rows} period={comparison.period} />
+            <div className="interim-actions">
+              <CopyTextButton label="复制周报摘要" successMessage="周报摘要已复制。"
+                getText={() => weeklySummary(comparison)} />
+              <ExcelCopy years={comparison.years} rows={comparison.rows} period={comparison.period} />
+            </div>
           </div>
           <div className="interim-table-scroll" tabIndex={0} role="region" aria-label="现金流对比表">
             <table className="interim-table" aria-labelledby="results-heading">
@@ -164,8 +213,8 @@ export default function InterimReports({ onAsk }: { onAsk: (question: string) =>
               </thead>
               <tbody>
                 {comparison.rows.map(row => {
-                  const source = result?.sources.find(item => item.company_code === row.company_code)
                   const cell = row.cells[row.cells.length - 1]
+                  const source = result?.sources.find(item => item.company_code === row.company_code && item.page === cell.page)
                   const yoy = row.yoy_pct === null ? null : Number(row.yoy_pct)
                   return (
                     <tr key={row.company_code}>
@@ -189,12 +238,43 @@ export default function InterimReports({ onAsk }: { onAsk: (question: string) =>
           {comparison.rows.some(row => Number(row.cells[0].amount_yuan) <= 0) && (
             <p className="interim-note">上年同期为负时以其绝对值为分母，为零时同比显示为「—」。</p>
           )}
-          <button className="interim-secondary" type="button"
-            onClick={() => onAsk(subject + '的经营现金流净额' + (subjects.length > 1 ? '分别' : '') + '比上年同期多或少多少亿元？')}>
-            继续问现金流
-          </button>
+          <div className="interim-actions">
+            <button className="interim-secondary" type="button" disabled={!canCompare}
+              aria-expanded={showDisclosures} aria-controls="interim-disclosures"
+              onClick={() => setShowDisclosures(visible => !visible)}>
+              {showDisclosures ? '收起变化原因' : '查看变化原因'}
+            </button>
+            <button className="interim-secondary" type="button"
+              onClick={() => onAsk(subject + '的经营现金流净额' + (subjects.length > 1 ? '分别' : '') + '比上年同期多或少多少亿元？')}>
+              继续问现金流
+            </button>
+          </div>
+          <section id="interim-disclosures" className="interim-disclosures"
+            aria-labelledby="interim-disclosure-heading" hidden={!showDisclosures}>
+            <h3 id="interim-disclosure-heading">公司披露的变化原因</h3>
+            <div className="interim-disclosure-grid">
+              {comparison.rows.map(row => {
+                const disclosure = comparison.disclosures?.find(item => item.company_code === row.company_code)
+                return (
+                  <article key={row.company_code}>
+                    <h4>{row.company_name}</h4>
+                    {disclosure ? (
+                      <>
+                        <blockquote>{disclosure.text}</blockquote>
+                        <a href={disclosure.report_url} target="_blank" rel="noopener noreferrer"
+                          aria-label={row.company_name + '披露原文 P' + disclosure.page}>披露原文 · P{disclosure.page}</a>
+                        {' · '}
+                        <a href={disclosure.public_source_url} target="_blank" rel="noopener noreferrer">巨潮资讯</a>
+                      </>
+                    ) : <p className="interim-note">中报中暂未定位到可核对的说明。</p>}
+                  </article>
+                )
+              })}
+            </div>
+          </section>
         </section>
       )}
+      <CashFlowFollowups candidates={candidates} modelSettings={modelSettings} />
     </main>
   )
 }

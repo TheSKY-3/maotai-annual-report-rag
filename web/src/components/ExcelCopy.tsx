@@ -1,5 +1,5 @@
-import { useState } from 'react'
 import type { ComparisonExportRow } from '../api'
+import CopyTextButton from './CopyTextButton'
 
 interface ExcelCopyProps {
   years: number[]
@@ -10,12 +10,10 @@ interface ExcelCopyProps {
 }
 
 export default function ExcelCopy({ years, rows, conclusion, period, label = '复制到 Excel' }: ExcelCopyProps) {
-  const [status, setStatus] = useState<'idle' | 'pending' | 'copied' | 'failed'>('idle')
   if (!rows.length || rows.some(row => row.cells.length !== years.length
     || row.cells.some(cell => !cell.public_source_url))) return null
 
-  async function copyToExcel() {
-    setStatus('pending')
+  function excelText() {
     const showYoy = period === 'interim' || rows.some(row => row.yoy_pct !== null)
     const dateLabel = (year: number) => year + (period === 'interim' ? ' 年上半年' : ' 年')
     const reportYear = years[years.length - 1]
@@ -34,21 +32,10 @@ export default function ExcelCopy({ years, rows, conclusion, period, label = '�
       if (conclusion) cells.push(index === 0 ? conclusion : '')
       return cells
     })
-    try {
-      await navigator.clipboard.writeText([headings, ...values].map(row => row.join('\t')).join('\n'))
-      setStatus('copied')
-    } catch {
-      setStatus('failed')
-    }
+    return [headings, ...values].map(row => row.join('\t')).join('\n')
   }
 
   return (
-    <div>
-      <button type="button" className="revenue-copy" disabled={status === 'pending'} onClick={copyToExcel}>
-        {label}
-      </button>
-      {status === 'copied' && <p className="revenue-copy-status" role="status">已复制，可直接粘贴到 Excel。</p>}
-      {status === 'failed' && <p className="revenue-copy-status" role="alert">复制失败。请检查浏览器的剪贴板权限后重试。</p>}
-    </div>
+    <CopyTextButton label={label} successMessage="已复制，可直接粘贴到 Excel。" getText={excelText} />
   )
 }

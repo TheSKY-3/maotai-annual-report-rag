@@ -67,7 +67,6 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
         </label>
       )}
 
-      {mode !== 'interim' && <>
       <p className="side-label">生成模型</p>
       <div className="seg">
         <button aria-pressed={backend === 'cloud'} onClick={() => onBackend('cloud')}>云端 DeepSeek</button>
@@ -97,6 +96,8 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
         </>
       )}
 
+      {mode === 'interim' && <p className="side-caption">点击生成复核建议时使用。</p>}
+      {mode !== 'interim' && <>
       <label className="side-check">
         <input
           type="checkbox"

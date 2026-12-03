@@ -10,7 +10,7 @@ export default defineConfig({
       '/compare/revenue': 'http://127.0.0.1:8000',
       '/health': 'http://127.0.0.1:8000',
       '/ready': 'http://127.0.0.1:8000',
-      '/reports/interim': 'http://127.0.0.1:8000',
+      '/reports': 'http://127.0.0.1:8000',
     },
   },
   test: {

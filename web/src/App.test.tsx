@@ -19,7 +19,7 @@ function routed(make: () => unknown) {
   return vi.fn().mockImplementation(async (url: unknown) => {
     const u = String(url)
     if (u === '/ready') return { ok: true, json: async () => READY }
-    if (u === '/reports/interim') return { ok: true, json: async () => [] }
+    if (u === '/reports/interim' || u === '/reports/followups') return { ok: true, json: async () => [] }
     if (u.startsWith('/conversations'))
       return { ok: true, json: async () => ({ conversations: [], messages: [], id: 'c1' }) }
     return make()
