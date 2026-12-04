@@ -6,8 +6,8 @@ import {
   type ForecastMetric, type ForecastReview,
 } from '../api'
 import CopyTextButton from './CopyTextButton'
+import { FORECAST_EXAMPLE, FORECAST_METRICS as METRICS } from '../research'
 
-const METRICS = { revenue: '营业收入', net_profit: '归母净利润' }
 const ACTIONS = { maintain: '维持预测', revise: '调整预测', investigate: '继续核查' }
 
 // Convert 亿元 to yuan (precision: one cent) without passing the amount through a JS number.
@@ -91,7 +91,7 @@ function ReviewTable({ review }: { review: ForecastReview }) {
   )
 }
 
-function ReviewEvidence({ review }: { review: ForecastReview }) {
+export function ReviewEvidence({ review }: { review: ForecastReview }) {
   return (
     <>
       <ReviewTable review={review} />
@@ -186,11 +186,11 @@ function DecisionForm({ item, review, busy, save }: {
         </select>
       </label>
       {action === 'revise' && <label>调整后全年预测（亿元）
-        <input aria-label="调整后全年预测（亿元）" value={revised} inputMode="decimal" required placeholder="最多 10 位小数" onChange={event => setRevised(event.target.value)} />
+        <input aria-label="调整后全年预测（亿元）" value={revised} inputMode="decimal" required placeholder="填你现在预计的全年金额" onChange={event => setRevised(event.target.value)} />
         {revised && revisedYuan === null && <span className="forecast-input-error">请输入有效金额，最多 10 位小数{item.metric === 'revenue' && '，营收不可为负'}。</span>}
       </label>}
       <label className="forecast-wide">决定理由
-        <textarea value={reason} onChange={event => setReason(event.target.value)} rows={2} required placeholder="记录财报证据和判断依据" />
+        <textarea value={reason} onChange={event => setReason(event.target.value)} rows={2} required placeholder="例如 四季度需要大幅增长，先核对销量和售价" />
       </label>
       <div className="forecast-wide">
         <button className="forecast-primary" disabled={busy || !valid}>保存复核决定</button>
@@ -339,12 +339,13 @@ export default function ForecastReviews({ onScenario }: { onScenario?: (item: Fo
               setCompany('000858')
               setYear(2026)
               setMetric('net_profit')
-              setTarget('151.04')
-              setSource('东吴证券中报点评第 1 页 https://pdf.dfcfw.com/pdf/H3_AP202608301828740969_1.pdf#page=1')
-              setForecastDate('2026-08-30')
+              setTarget(FORECAST_EXAMPLE.target)
+              setSource(FORECAST_EXAMPLE.source + '第 1 页 ' + FORECAST_EXAMPLE.url)
+              setForecastDate(FORECAST_EXAMPLE.date)
               setAssumptions('')
             }}>填入五粮液研报案例</button>
           </div>
+          <p className="form-hint">填三季报发布前已有的全年预测。系统会算四季度还差多少才能达到这个金额。</p>
           <form className="forecast-form" onSubmit={event => void add(event)}>
             <label>公司
               <select required value={company} onChange={event => setCompany(event.target.value as typeof company)}>
@@ -356,7 +357,7 @@ export default function ForecastReviews({ onScenario }: { onScenario?: (item: Fo
                 <option value="">请选择年度</option><option value="2025">2025 年</option><option value="2026">2026 年</option>
               </select>
             </label>
-            <label>指标
+            <label>预测的是哪项数据？
               <select required value={metric} onChange={event => setMetric(event.target.value as typeof metric)}>
                 <option value="">请选择指标</option>
                 {Object.entries(METRICS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -366,14 +367,14 @@ export default function ForecastReviews({ onScenario }: { onScenario?: (item: Fo
               <input aria-label="原全年预测（亿元）" required inputMode="decimal" value={target} placeholder="例如 151.04" onChange={event => setTarget(event.target.value)} />
               {target && targetYuan === null && <span className="forecast-input-error">请输入有效金额，最多 10 位小数{metric === 'revenue' && '，营收不可为负'}。</span>}
             </label>
-            <label>预测来源
-              <input required value={source} placeholder="研报名称、链接或研究员" onChange={event => setSource(event.target.value)} />
+            <label>谁做的预测？
+              <input required value={source} placeholder="填研报名称、链接或研究员姓名" onChange={event => setSource(event.target.value)} />
             </label>
-            <label>预测日期
+            <label>预测发布或记录的日期
               <input required type="date" value={forecastDate} onChange={event => setForecastDate(event.target.value)} />
             </label>
             <label className="forecast-wide">关键经营假设（选填）
-              <textarea value={assumptions} rows={2} placeholder="销量、价格、费用等关键假设" onChange={event => setAssumptions(event.target.value)} />
+              <textarea value={assumptions} rows={2} placeholder="例如 四季度销量持平，平均售价下降 5%" onChange={event => setAssumptions(event.target.value)} />
             </label>
             <div className="forecast-wide">
               <button className="forecast-primary" disabled={!formReady || busy || loading}>保存盈利预测</button>
@@ -381,11 +382,11 @@ export default function ForecastReviews({ onScenario }: { onScenario?: (item: Fo
           </form>
         </section>
         <aside className="forecast-panel forecast-quarter">
-          <h2>导入新财报</h2>
-          <p className="forecast-note">导入同年三季报后，系统按公司、年度匹配预测，并读取原始财报数据。</p>
+          <h2>导入三季报</h2>
+          <p className="forecast-note">在巨潮资讯打开该公司同年的三季报完整版，复制浏览器地址栏。系统会用前三季度实绩核对这份预测。</p>
           <form className="forecast-form" onSubmit={event => void importReport(event)}>
-            <label className="forecast-wide">三季报 PDF 直链
-              <input type="url" required placeholder="https://static.cninfo.com.cn/…" value={quarterUrl}
+            <label className="forecast-wide">三季报 PDF 链接
+              <input type="url" required placeholder="粘贴以 .PDF 结尾的链接" value={quarterUrl}
                 onChange={event => setQuarterUrl(event.target.value)} />
             </label>
             <div className="forecast-wide">

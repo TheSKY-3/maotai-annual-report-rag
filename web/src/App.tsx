@@ -1,18 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   answerNumbers, createConversation, deleteConversation, fetchReady,
-  getConversation, listConversations, stepLabel, streamAsk,
+  getConversation, listConversations, saveResearchExchange, stepLabel, streamAsk,
   type AskMeta, type ConversationSummary, type ReadyInfo, type StoredMessage,
   type StreamEvent, type ForecastItem,
 } from './api'
 import AnswerText from './components/AnswerText'
+import AnswerBody from './components/AnswerBody'
 import CompareView from './components/CompareView'
+import ComparisonCharts from './components/ComparisonCharts'
 import ExcelCopy from './components/ExcelCopy'
 import InterimReports from './components/InterimReports'
 import ForecastReviews from './components/ForecastReviews'
+import { ResearchPrompt, ResearchResultDetails } from './components/ResearchTurn'
 import ScenarioAnalysis from './components/ScenarioAnalysis'
 import Sidebar, { type Backend, type Mode } from './components/Sidebar'
 import SourceCard from './components/SourceCard'
+import ToolTrace from './components/ToolTrace'
+import { COMPANIES, forecastQuestion, researchTask, runForecast, runValuation, type ResearchCard } from './research'
+import { billionsToYuan } from './components/scenarioReport'
 
 interface Msg {
   role: 'user' | 'assistant'
@@ -20,25 +26,28 @@ interface Msg {
   meta?: AskMeta
   error?: string
   trace: string[]
+  research?: ResearchCard
 }
 
 const PRESETS = [
+  '对比贵州茅台2024年和2025年的营业总收入，减少了多少？',
+  '茅台2025年和2023年直销渠道的收入分别是多少？',
   '2024年茅台营业总收入是多少？',
-  '茅台2024年度分红方案是什么？',
-  '2024年末国内经销商有多少家？',
-  'i茅台渠道2024年收入是多少？',
-  '2025年营业总收入比2022年增长了多少？',
-  '五粮液2024年的营业收入是多少？',
-  '对比茅台和五粮液2025年营收与经营现金流，各自哪项降幅更大？',
-  '茅台和五粮液2025年的经营现金流都降了，分别是什么原因？',
-  '五粮液2025年销售收款降得比营收少，年报有什么证据能解释这个差异？',
+  '五粮液2025年销售回款是多少？',
+  '茅台和五粮液2025年各自的营收和经营现金流是多少？',
+  '对比茅台和五粮液2026年中报的经营现金流',
+  '复核五粮液2026年归母净利润预测',
+  '测算五粮液2026年的情景估值',
 ]
-const CIRCLED = PRESETS.map((_, i) => String.fromCharCode(0x2460 + i))
 
 /** 把后端存储的消息还原成界面 Msg（助手 meta 重建出处/步骤）。 */
 function toMsg(m: StoredMessage): Msg {
-  const meta = m.role === 'assistant' ? (m.meta as unknown as AskMeta) : undefined
-  return { role: m.role, text: m.content, meta, trace: meta?.steps?.map(stepLabel) ?? [] }
+  const research = m.role === 'assistant' ? m.meta?.research as ResearchCard | undefined : undefined
+  const meta = m.role === 'assistant' && Array.isArray(m.meta?.sources) ? (m.meta as unknown as AskMeta) : undefined
+  const legacyForecastPrompt = research?.kind === 'prompt' && research.task.tool === 'forecast'
+    && m.content.endsWith('请确认原全年预测。')
+  const text = legacyForecastPrompt ? forecastQuestion(research.task) : m.content
+  return { role: m.role, text, meta, research, trace: meta?.steps?.map(stepLabel) ?? [] }
 }
 
 export default function App() {
@@ -49,7 +58,7 @@ export default function App() {
   const [year, setYear] = useState<number | null>(null)
   const [forceAgent, setForceAgent] = useState(false)
   const [backend, setBackend] = useState<Backend>('cloud')
-  const [mode, setMode] = useState<Mode>('interim')
+  const [mode, setMode] = useState<Mode>('chat')
   const [scenarioForecast, setScenarioForecast] = useState<ForecastItem | null>(null)
   const [ready, setReady] = useState<ReadyInfo | null>(null)
   const [collapsed, setCollapsed] = useState(() => {
@@ -58,7 +67,12 @@ export default function App() {
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
+  const latestTurnRef = useRef<HTMLElement | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    latestTurnRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [msgs.length])
 
   const toggleSide = () => setCollapsed(v => {
     const next = !v
@@ -145,10 +159,30 @@ export default function App() {
   const patchLast = (fn: (m: Msg) => Msg) =>
     setMsgs(prev => prev.map((m, i) => (i === prev.length - 1 ? fn(m) : m)))
 
+  async function addResearchTurn(cid: string | null, question: string, text: string, research: ResearchCard) {
+    setMsgs(prev => [...prev, { role: 'user', text: question, trace: [] }, { role: 'assistant', text, research, trace: [] }])
+    if (cid) {
+      try { await saveResearchExchange(cid, question, text, research) }
+      catch (error) {
+        patchLast(m => ({ ...m, error: error instanceof Error ? error.message : '无法保存到对话历史。' }))
+      }
+      void listConversations().then(setConversations).catch(() => {})
+    }
+  }
+
   async function send(override?: string) {
     const q = (override ?? input).trim()
     if (!q || busy) return
-    const history = msgs.map(m => ({ role: m.role, content: m.text })).slice(-6)
+    const history = msgs.filter(m => m.text).map(m => ({ role: m.role, content: m.text })).slice(-6)
+    const previousResearch = msgs.at(-1)?.research
+    let recent = msgs.findLast(m => m.role === 'user')?.text ?? ''
+    if (previousResearch?.kind === 'forecast') {
+      recent = COMPANIES[previousResearch.company] + ' ' + previousResearch.year + ' 年'
+    } else if (previousResearch?.kind === 'scenario') {
+      const { company_name, year } = previousResearch.result.baseline
+      recent = company_name + ' ' + year + ' 年'
+    }
+    const task = researchTask(q, recent, previousResearch?.kind === 'prompt' ? previousResearch.task : undefined)
     setInput('')
     setBusy(true)
     abortRef.current?.abort()
@@ -159,11 +193,34 @@ export default function App() {
       try { cid = await createConversation(q.slice(0, 30)); setActiveId(cid) }
       catch { cid = null }
     }
+    if (task) {
+      const subject = [task.company ? COMPANIES[task.company] : '', task.year ? task.year + ' 年' : ''].filter(Boolean).join(' ')
+      const prompt = task.tool === 'forecast' ? forecastQuestion(task)
+        : (subject ? '测算' + subject + '估值时，' : '估值时，') +
+          '四季度的销量、售价和利润率，用现成的示例，还是用你自己的假设？'
+      const targetYuan = billionsToYuan(task.target)
+      try {
+        if (task.tool === 'forecast' && task.company && task.year && !task.needsMetric && targetYuan !== null) {
+          const { answer, card } = await runForecast(task.company, task.year, task.metric, targetYuan)
+          await addResearchTurn(cid, q, answer, card)
+        } else if (task.tool === 'scenario' && task.company && task.year && task.useDemo) {
+          const { answer, card } = await runValuation(task.company, task.year)
+          await addResearchTurn(cid, q, answer, card)
+        } else {
+          await addResearchTurn(cid, q, prompt, { kind: 'prompt', task })
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '暂时无法完成计算。'
+        await addResearchTurn(cid, q, message, { kind: 'prompt', task })
+      }
+      finally { setBusy(false) }
+      return
+    }
     setMsgs(prev => [...prev,
       { role: 'user', text: q, trace: [] },
       { role: 'assistant', text: '', trace: [] }])
     const opts = {
-      year: year ?? undefined,
+      year: /中报|半年度|上半年/.test(q) ? undefined : year ?? undefined,
       api_key: backend === 'cloud' && apiKey.trim() ? apiKey.trim() : undefined,
       agent: forceAgent || undefined,
       history: history.length ? history : undefined,
@@ -234,15 +291,15 @@ export default function App() {
           ) : (
             <header className="page-head">
               <p className="eyebrow">{mode === 'chat' ? '对话问答' : '双年对比'}</p>
-              <h1>年报问答 · 证据可溯</h1>
+              <h1>财报研究助手</h1>
               <p className="tagline">贵州茅台 2022–2025 年报 · 五粮液 2024–2025 年报 · 支持中报现金流问答</p>
             </header>
           )}
 
-          <div hidden={mode !== 'interim'}>
+          {mode === 'interim' && <div>
             <InterimReports onAsk={continueFromReport}
               modelSettings={{ backend, api_key: backend === 'cloud' ? apiKey.trim() || undefined : undefined }} />
-          </div>
+          </div>}
 
           {mode === 'forecast' && <ForecastReviews onScenario={openScenario} />}
           {mode === 'scenario' && <ScenarioAnalysis initialForecast={scenarioForecast}
@@ -256,7 +313,7 @@ export default function App() {
                     <div className="cover-band" />
                     <div className="cover-body">
                       <p className="cover-k">怎么提问</p>
-                      <p className="cover-v">提问时写明公司和报告年份，例如“五粮液 2025 年的经营现金流是多少？”</p>
+                      <p className="cover-v">直接问财报、对比两年数据，或让助手复核预测、测算估值。可以写明公司和年份，也可以接着上一轮问。</p>
                     </div>
                   </section>
                   <p className="eyebrow preset-eyebrow">试试这些问题</p>
@@ -269,7 +326,6 @@ export default function App() {
                         onClick={() => void send(p)}
                         disabled={busy}
                       >
-                        <span className="preset-num">{CIRCLED[i]}</span>{' '}
                         <span>{p}</span>
                       </button>
                     ))}
@@ -277,67 +333,67 @@ export default function App() {
                 </div>
               )}
               {msgs.map((m, i) => (
-                <article key={i} className={`msg ${m.role}`}>
+                <article key={i} className={`msg ${m.role}`} ref={i === msgs.length - 1 ? latestTurnRef : undefined}>
                   {m.role === 'user' ? (
                     <p className="bubble">{m.text}</p>
                   ) : (
                     <>
-                      {m.trace.length > 0 && (
-                        <details className="trace" open={busy && i === msgs.length - 1}>
-                          <summary>过程 · {m.trace.length} 步</summary>
-                          <ol>
-                            {m.trace.map((t, j) => (
-                              <li
-                                key={j}
-                                className={busy && i === msgs.length - 1
-                                  && j === m.trace.length - 1 ? 'active' : undefined}
-                              >
-                                {t}
-                              </li>
-                            ))}
-                          </ol>
-                        </details>
-                      )}
+                      {!!m.trace.length && <ToolTrace steps={m.trace} running={busy && i === msgs.length - 1} />}
                       {m.meta?.refused && <span className="badge-refused">拒答</span>}
                       {m.text && (
-                        <p className={`answer${busy && i === msgs.length - 1 && !m.meta ? ' streaming' : ''}`}>
-                          <AnswerText text={m.text} />
-                        </p>
+                        <div className={`answer${busy && i === msgs.length - 1 && !m.meta && !m.research ? ' streaming' : ''}`}>
+                          <AnswerBody text={m.text} hasChart={!!(m.meta?.comparison || m.meta?.chart_comparison) && !m.meta?.refused} />
+                        </div>
                       )}
+                      {m.meta?.comparison && !m.meta.refused && <ComparisonCharts comparison={m.meta.comparison} />}
+                      {m.meta?.chart_comparison && !m.meta.refused && <ComparisonCharts comparison={m.meta.chart_comparison} />}
                       {m.error && <p className="error">{m.error}</p>}
+                      {m.research?.kind === 'prompt' && i === msgs.length - 1 && (
+                        <ResearchPrompt task={m.research.task} disabled={busy} onWorking={setBusy}
+                          onComplete={(choice, answer, result) => addResearchTurn(activeId, choice, answer, result)} />
+                      )}
+                      {m.research && m.research.kind !== 'prompt' && <ResearchResultDetails card={m.research} />}
                       {m.meta && (
                         <p className="meta">
                           <span className={`route-tag${['agent', 'peer_cash_flow_agent', 'report_investigation'].includes(m.meta.route) ? ' agent' : ''}`}>
                             {m.meta.route === 'report_investigation' ? '年报追查'
                               : m.meta.route === 'interim_cash_flow' ? '中报现金流'
                               : m.meta.route === 'peer_cash_flow_agent' ? '现金流原因追查'
-                                : m.meta.comparison ? '同业指标对比' : m.meta.route === 'agent' ? 'Agent 工具循环' : '直通检索'}
+                                : m.meta.comparison ? '同业指标对比'
+                                  : m.meta.route === 'agent' ? 'Agent 工具循环'
+                                    : m.meta.route === 'metric_chart' || m.meta.chart_comparison ? '财报作图' : '直通检索'}
                           </span>
                           {m.meta.latency_ms ?? '—'}ms
                           {m.meta.cost_cny != null && <> · ¥{m.meta.cost_cny}</>}
                         </p>
                       )}
-                      {m.meta?.comparison && (
+                      {m.meta?.comparison ? <details className="research-details">
+                        <summary>展开对比出处与数据</summary>
                         <ExcelCopy years={m.meta.comparison.years} rows={m.meta.comparison.rows}
                           conclusion={m.meta.comparison.conclusion} period={m.meta.comparison.period}
                           label="复制问答到 Excel" />
-                      )}
-                      {m.meta?.sources.map((s, k) => (
-                        <SourceCard
-                          key={`${s.company_code}-${s.year}-${s.page}-${k}`}
-                          source={s}
-                          numbers={m.meta?.comparison || ['peer_cash_flow_agent', 'report_investigation'].includes(m.meta!.route)
-                            ? [] : answerNumbers(m.meta!.answer)}
-                          defaultOpen={k === 0}
-                          index={k}
+                        {m.meta.sources.map((s, k) => <SourceCard
+                          key={`${s.company_code}-${s.year}-${s.page}-${k}`} source={s} numbers={[]} index={k} />)}
+                      </details> : m.meta?.sources.map((s, k) => {
+                        const chart = m.meta?.chart_comparison
+                        const chartAmounts = chart?.rows
+                          .filter(row => row.company_code === s.company_code)
+                          .flatMap(row => row.cells.filter(cell => cell.year === s.year && cell.page === s.page)
+                            .map(cell => cell.amount_yuan)) ?? []
+                        const specializedSources = ['peer_cash_flow_agent', 'report_investigation'].includes(m.meta!.route)
+                        const numbers = chartAmounts.length ? [...new Set(chartAmounts)]
+                          : specializedSources ? [] : answerNumbers(m.meta!.answer, s)
+                        return <SourceCard
+                          key={`${s.company_code}-${s.year}-${s.page}-${k}`} source={s}
+                          numbers={numbers} defaultOpen={chart ? chartAmounts.length > 0 : k === 0} index={k}
                         />
-                      ))}
+                      })}
                       {m.meta?.followups?.length && i === msgs.length - 1 ? (
                         <div className="followups">
                           <p className="followups-label">接着问</p>
                           {m.meta.followups.map(f => (
                             <button key={f} className="chip" onClick={() => void send(f)}>
-                              {f}
+                              <AnswerText text={f} />
                             </button>
                           ))}
                         </div>

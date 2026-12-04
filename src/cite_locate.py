@@ -13,6 +13,7 @@ from decimal import Decimal
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import pdfplumber
 from pdfplumber.display import DEFAULT_FILL
@@ -30,11 +31,6 @@ _NUM_TOKEN = re.compile(r"^[\d,，.\-]+$")
 class Located:
     bbox: tuple[float, float, float, float]   # x0, top, x1, bottom（PDF 坐标）
     row_text: str
-
-
-def _page_words(year: int, page: int) -> list[dict]:
-    with pdfplumber.open(RAW_DIR / f"moutai_{year}.pdf") as pdf:
-        return pdf.pages[page - 1].extract_words()
 
 
 def _match(target, n, declared: str | None) -> bool:
@@ -68,19 +64,23 @@ def locate_number(year: int, page: int, raw: str) -> list[Located]:
     中文散文整句会被 pdfplumber 并成一个 word，故在词内按数字 token
     匹配并取字符跨度框；表格裸数按页头声明单位还原后匹配。
     """
-    target = numeric.parse_token(raw)
     with pdfplumber.open(RAW_DIR / f"moutai_{year}.pdf") as pdf:
-        p = pdf.pages[page - 1]
-        words = p.extract_words()
-        chars = p.chars
-        declared = numeric.declared_unit(p.extract_text() or "")
+        return _locate_on_page(pdf.pages[page - 1], [raw], allow_text=True)
+
+
+def _locate_on_page(page, numbers: list[str], *, allow_text: bool = False) -> list[Located]:
+    words = page.extract_words()
+    chars = page.chars
+    declared = numeric.declared_unit(page.extract_text() or "")
+    targets = [numeric.parse_token(raw) for raw in numbers]
+    plain_text = [raw for raw, target in zip(numbers, targets) if target is None] if allow_text else []
+    targets = [target for target in targets if target is not None]
     out: list[Located] = []
     for w in words:
-        if target is None:
-            spans = [(0, len(w["text"]))] if raw in w["text"] else []
-        else:
-            spans = [(n.start, n.end) for n in numeric.iter_numbers(w["text"])
-                     if _match(target, n, declared)]
+        spans = [(n.start, n.end) for n in numeric.iter_numbers(w["text"])
+                 if any(_match(target, n, declared) for target in targets)]
+        if any(raw in w["text"] for raw in plain_text):
+            spans = [(0, len(w["text"]))]
         for start, end in spans:
             row = sorted((x for x in words if abs(x["top"] - w["top"]) < _ROW_TOL),
                          key=lambda x: x["x0"])
@@ -233,17 +233,37 @@ def verify_citations(answer: str, evidence_text: str, out_dir, stem: str) -> lis
     return entries
 
 
-def page_crop(year: int, page: int, numbers: list[str], out_dir) -> Path | None:
+def page_crop(year: int, page: int, numbers: list[str], out_dir, *, pdf_path: Path | None = None) -> Path | None:
     """界面用：该页上所有被引数字的一张整行横带高亮图；无命中返回 None。"""
-    boxes = [m.bbox for n in numbers for m in locate_number(year, page, n)]
-    if not boxes:
+    pdf_path = pdf_path or RAW_DIR / f"moutai_{year}.pdf"
+    if not pdf_path.is_file() or page < 1:
         return None
-    # 文件名用哈希：比较类答案含几十个数字，拼接会超 Windows 路径上限
-    digest = hashlib.sha1("_".join(numbers).encode("utf-8")).hexdigest()[:12]
-    out = Path(out_dir) / f"ui_{year}p{page}_{digest}.png"
+    stat = pdf_path.stat()
+    cache_key = f"{pdf_path}:{stat.st_mtime_ns}:{stat.st_size}:" + "\n".join(numbers)
+    digest = hashlib.sha1(cache_key.encode("utf-8")).hexdigest()[:12]
+    out = Path(out_dir) / f"ui_{pdf_path.stem}_p{page}_{digest}.png"
     if out.exists():
         return out
-    return render_crop(year, page, boxes, out)
+    with pdfplumber.open(pdf_path) as pdf:
+        if page > len(pdf.pages):
+            return None
+        report_page = pdf.pages[page - 1]
+        boxes = [match.bbox for match in _locate_on_page(report_page, numbers)]
+        if not boxes:
+            return None
+        out.parent.mkdir(parents=True, exist_ok=True)
+        # Multiple expanded evidence cards can request the same crop at once.
+        with NamedTemporaryFile(dir=out.parent, delete=False) as temporary:
+            temp_path = Path(temporary.name)
+        try:
+            _draw_crop(report_page, boxes).save(temp_path, format="PNG")
+            temp_path.replace(out)
+        except PermissionError:
+            if not out.is_file():
+                raise
+        finally:
+            temp_path.unlink(missing_ok=True)
+    return out
 
 
 def crop_for_source(hit: dict, spec: dict, out_dir) -> Path | None:

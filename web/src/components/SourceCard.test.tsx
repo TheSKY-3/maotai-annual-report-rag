@@ -16,7 +16,9 @@ describe('SourceCard', () => {
       numbers={['40,528,509,770.23']} defaultOpen />)
     expect(screen.getByText(/五粮液 2025年报 P7/)).toBeVisible()
     expect(screen.getByRole('link', { name: '查看年报原文' })).toHaveAttribute('href', link)
-    expect(screen.queryByAltText(/坐标高亮/)).toBeNull()
+    const image = screen.getByAltText(/坐标高亮/) as HTMLImageElement
+    expect(new URL(image.src).searchParams.get('company_code')).toBe('000858')
+    expect(new URL(image.src).searchParams.get('number')).toBe('40,528,509,770.23')
   })
 
   it('中报证据链接到中报页，并跳过年报坐标图', () => {
@@ -35,14 +37,14 @@ describe('SourceCard', () => {
     render(<SourceCard source={{ year: 2024, page: 26 }} numbers={['680.93']} />)
     expect(screen.getByText(/证据 1 · 2024年报 P26/)).toBeInTheDocument()
     const img = screen.getByAltText(/坐标高亮/) as HTMLImageElement
-    expect(img.src).toContain('/cite_crop?year=2024&page=26&numbers=680.93')
+    expect(img.src).toContain('/cite_crop?year=2024&page=26&number=680.93')
   })
 
   it('图加载失败时给出灰字说明并保留出处', () => {
     render(<SourceCard source={{ year: 2024, page: 26 }} numbers={['680.93']} />)
     fireEvent.error(screen.getByAltText(/坐标高亮/))
     expect(screen.queryByAltText(/坐标高亮/)).toBeNull()
-    expect(screen.getByText(/坐标高亮加载失败/)).toBeInTheDocument()
+    expect(screen.getByText(/这页暂时无法标出数字/)).toBeInTheDocument()
     expect(screen.getByText(/证据 1 · 2024年报 P26/)).toBeInTheDocument()
   })
 

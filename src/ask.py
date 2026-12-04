@@ -430,6 +430,7 @@ AGENT_SYSTEM_PROMPT = """你是贵州茅台年报问答助手，可以通过工�
 3. 跨年份比较非标准指标（“A年和B年分别是多少”“增长了多少”）必须用 compare_years，确保每个年份的证据都拿到；
 4. 用户给出页码（如 P6、第6页）时用 page_direct 直读该页；
 5. 最多 4 轮工具调用，证据足够后立即停止调用并作答。
+6. 用户要求画图时，跨年金额调用 plot_metric，传指标、年份和图形类型。界面会绘图，正文只需给出简短结论和出处。禁止用字符、代码块或图形代码代替图表。
 
 作答要求：
 1. 只依据工具返回的片段作答，回答末尾标注出处，格式如：[来源: 2024年报 P8]。可以引用多个片段。
@@ -494,6 +495,15 @@ AGENT_TOOLS = [
                    "items": {"type": "integer", "enum": YEARS},
                    "description": "要对比的年份列表，可选"}},
         ["metric"]),
+    _tool_schema(
+        "plot_metric",
+        "用财报原始数值绘制贵州茅台的金额指标跨年对比图，返回数值和财报出处。"
+        "柱状图用 bar，折线图用 line；未指定图形时，比较金额用 bar，查看趋势用 line。",
+        {"metric": {"type": "string", "description": "以元为单位的标准指标，如营业总收入"},
+         "years": {"type": "array", "items": _AGENT_YEARS, "minItems": 2,
+                   "description": "要绘图的财报年份列表"},
+         "chart_type": {"type": "string", "enum": ["bar", "line"]}},
+        ["metric", "years", "chart_type"]),
 ]
 
 
@@ -553,7 +563,7 @@ def _exec_tool(name: str, args: dict, search_fn, page_fn,
         year = locked_year if locked_year is not None \
             else _valid_year(args.get("year"))
         return metric_tools.lookup_metric(metric, year)
-    if name == "compare_metric":
+    if name in ("compare_metric", "plot_metric"):
         metric = str(args.get("metric") or "").strip()
         if not metric:
             return []
@@ -563,7 +573,13 @@ def _exec_tool(name: str, args: dict, search_fn, page_fn,
                 y = _valid_year(y)
                 if y is not None and y not in years:
                     years.append(y)
-        return metric_tools.compare_metric(metric, years or None)
+        if name == "plot_metric":
+            resolved = metric_tools.resolve_metric(metric)
+            if (args.get("chart_type") not in ("bar", "line") or len(years) < 2
+                    or not resolved or resolved[1].get("unit") != "元"):
+                return []
+        hits = metric_tools.compare_metric(metric, years or None)
+        return [] if name == "plot_metric" and len(hits) < 3 else hits
     return []
 
 
@@ -574,6 +590,10 @@ _COMPARE_RE = re.compile(
 # 无需显式两个年份的跨年指代（“同比增长”隐含与上年比）
 _CROSS_YEAR_RE = re.compile(r"同比|环比|比去年|比上年|上一年度?|去年同期")
 _PAGE_REF_RE = re.compile(r"[PpＰ]\s*\d{1,3}|第\s*\d{1,3}\s*页")
+_CHART_REQUEST_RE = re.compile(r"画图|作图|出图|柱状图|折线图")
+_CHART_YEAR_RE = re.compile(r"(?<!\d)20\d{2}(?!\d)")
+_CHART_RANGE_RE = re.compile(r"(20\d{2})\s*(?:年\s*)?(?:到|至|[-–—~～])\s*(20\d{2})")
+_CHART_OTHER_SCOPE_RE = re.compile(r"季度|[Qq][1-4]|半年|中报|月度|\d+月|母公司|单体|重述|预测|估值|原因|为什么|为何")
 # 多指标组合题（“A是多少？B是多少？”“分别是多少”）：一次检索的 top-5
 # 装不下两个指标的片段（E8 基线 cross_page 型 answer_correct 仅 0.2 的根因），
 # 需要分指标多轮检索
@@ -582,6 +602,8 @@ _MULTI_METRIC_RE = re.compile(r"分别是|各是|各占|又是多少")
 
 def needs_agent(question: str) -> bool:
     """零成本路由：跨年对比 / 页码直达 / 多指标组合题走 agent，其余直通。"""
+    if _CHART_REQUEST_RE.search(question):
+        return True
     years = {y for y in detect_years(question) if y in YEARS}
     if len(years) >= 2:
         return True
@@ -883,6 +905,42 @@ def _answer_interim(question: str, selected_year: int | None) -> dict:
     for source, hit in zip(meta["sources"], hits):
         source.update(report_type=hit["report_type"], public_source_url=hit["public_source_url"])
     meta["citations"] = [f"{COMPANY_NAMES[hit['company_code']]} {hit['year']}年中报 P{hit['page']}" for hit in hits]
+    return meta
+
+
+def answer_moutai_chart(question: str, selected_year: int | None = None) -> dict | None:
+    """Run the same chart tool directly when the company, amount and years are explicit."""
+    if (not _CHART_REQUEST_RE.search(question) or _CHART_OTHER_SCOPE_RE.search(question)
+            or mentioned_companies(question) != {MOUTAI_CODE}):
+        return None
+    resolved = metric_tools.resolve_metric(question)
+    if not resolved or resolved[1].get("unit") != "元":
+        return None
+    key, definition = resolved
+    years = sorted(set(map(int, _CHART_YEAR_RE.findall(question))))
+    if len(years) < 2 or any(year not in YEARS for year in years):
+        return None
+    date_range = _CHART_RANGE_RE.search(question)
+    if len(years) == 2 and date_range:
+        years = list(range(years[0], years[-1] + 1))
+    if len(years) > 2 and "同比" in question:
+        return None
+
+    route = "metric_chart"
+    if selected_year is not None:
+        return _meta(question, question, f"当前筛选为 {selected_year} 年。请将年报检索范围切换为全部年份，再绘制跨年图。",
+                     [], route)
+    chart_type = "line" if "折线图" in question else "bar"
+    args = {"metric": key, "years": years, "chart_type": chart_type}
+    hits = _exec_tool("plot_metric", args, None, None, None)
+    if len(hits) != len(years) + 1:
+        return _meta(question, question, f"无法回答：所选年份的{definition['label']}数据不齐。", [], route)
+    *points, summary = hits
+    sources = [f"{hit['year']}年报 P{hit['page']}" for hit in points]
+    text = f"{summary['text']} [来源: {'；'.join(sources)}]"
+    step = {"tool": "plot_metric", "args": {**args, "metric": definition["label"]}, "n_hits": len(points)}
+    meta = _meta(question, question, text, points, route, [step])
+    meta["citations"] = sources
     return meta
 
 

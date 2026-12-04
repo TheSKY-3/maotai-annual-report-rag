@@ -24,6 +24,7 @@ export default function ConversationHistory({ conversations, activeId, busy,
             <button
               className="history-title"
               onClick={() => onSwitch(c.id)}
+              aria-current={c.id === activeId ? 'true' : undefined}
               title={c.title || '新对话'}
             >
               {c.title || '新对话'}

@@ -43,6 +43,7 @@ it('导航进入情景页，展示证据并按编辑后的假设测算，模型�
     }
     if (url === '/reports/scenarios/advice') return Response.json({ detail: '模型暂不可用' }, { status: 503 })
   })
+  fireEvent.click(screen.getByText('财报工具'))
   fireEvent.click(screen.getByRole('button', { name: '情景与估值' }))
   expect(await screen.findByRole('link', { name: '三季报 P7' })).toHaveAttribute('href', baseline.sources[0].report_url)
   expect(screen.getByText('示例假设', { exact: false })).toBeVisible()
@@ -67,6 +68,7 @@ it('从盈利预测复核进入情景页并继承可编辑的原全年预测与�
     }])
     if (url === '/reports/scenarios/calculate') submitted = JSON.parse(String(init?.body))
   })
+  fireEvent.click(screen.getByText('财报工具'))
   fireEvent.click(screen.getByRole('button', { name: '盈利预测复核' }))
   fireEvent.click(await screen.findByRole('button', { name: '进入情景与估值' }))
   expect(screen.getByLabelText('原全年归母净利润预测（亿元）')).toHaveValue('151.04')
@@ -91,8 +93,12 @@ it('输入带日期和来源的市场价后，展示估值相对参考价的变�
       })
     }
   })
+  fireEvent.click(screen.getByText('财报工具'))
   fireEvent.click(screen.getByRole('button', { name: '情景与估值' }))
   await screen.findByRole('link', { name: '三季报 P7' })
+  const optionalPrice = screen.getByText('和某天的股价比较（选填）')
+  expect(screen.getByLabelText('市场参考价（元/股）')).not.toBeVisible()
+  fireEvent.click(optionalPrice)
   fireEvent.change(screen.getByLabelText('市场参考价（元/股）'), { target: { value: '60' } })
   expect(screen.getByRole('button', { name: '计算情景估值' })).toBeDisabled()
   fireEvent.change(screen.getByLabelText('参考价日期'), { target: { value: '2026-10-30' } })

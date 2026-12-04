@@ -184,11 +184,11 @@ export default function InterimReports({ onAsk, modelSettings }: {
         )}
         {notice && <p className="interim-note interim-available" role="status">{notice}</p>}
         <section id="interim-import-panel" className="interim-card interim-import-panel" aria-label="补充财报" hidden={!showImport}>
-          <p className="interim-note">在巨潮资讯打开贵州茅台或五粮液的半年度报告完整版，复制 PDF 地址。</p>
+          <p className="interim-note">在巨潮资讯打开对应公司的半年度报告完整版，复制浏览器地址栏。导入后就能对比上半年现金流。</p>
           <form className="interim-import" onSubmit={event => void submit(event)}>
-            <label>巨潮资讯 PDF 直链
+            <label>半年度报告 PDF 链接
               <input type="url" required value={url} onChange={event => setUrl(event.target.value)}
-                placeholder="https://static.cninfo.com.cn/finalpage/…" />
+                placeholder="粘贴以 .PDF 结尾的链接" />
             </label>
             <button className="interim-secondary" disabled={loading || importing || comparing || !url.trim()}>
               {importing ? '正在导入…' : '导入中报'}

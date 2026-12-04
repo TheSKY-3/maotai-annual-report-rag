@@ -81,6 +81,18 @@ def test_compare_metric_summary_marks_calculated_values():
     assert "2,084" in dealers and "2,080" in dealers
 
 
+def test_plot_tool_reads_verified_annual_amounts():
+    args = {"metric": "营业总收入", "years": [2024, 2025], "chart_type": "line"}
+    hits = ask._exec_tool("plot_metric", args, None, None, None)
+    assert [(hit["year"], hit["page"]) for hit in hits[:2]] == [(2024, 63), (2025, 61)]
+    assert ask._exec_tool("plot_metric", {**args, "chart_type": "unknown"}, None, None, None) == []
+    assert ask._exec_tool("plot_metric", args, None, None, 2024) == []
+
+
+def test_chart_request_with_year_suffix_only_on_last_year_goes_to_agent():
+    assert ask.needs_agent("把贵州茅台2022、2023、2024、2025年营业总收入画成折线图")
+
+
 def test_exec_tool_dispatches_metric_tools_and_honors_locked_year():
     def boom(*args, **kwargs):
         raise AssertionError("metric tool must not call retrieval")

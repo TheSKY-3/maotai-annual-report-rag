@@ -1,7 +1,16 @@
-import type { ScenarioAdvice, ScenarioName, ScenarioResult, ScenarioRow } from '../api'
+import type { ScenarioAdvice, ScenarioAssumption, ScenarioName, ScenarioResult, ScenarioRow } from '../api'
+import { escapeHtml, formatAnswerHtml } from '../answerFormatting'
 import reportPalette from '../reportPalette.css?raw'
 
 export const SCENARIO_LABELS: Record<ScenarioName, string> = { bear: '悲观', base: '基准', bull: '乐观' }
+export const DEMO_SCENARIOS: ScenarioAssumption[] = [
+  { name: 'bear', volume_pct: '-10', price_pct: '-5', margin_pct: '15', pe: '15', rationale: '示例：动销延续承压，价格及利润率下行。' },
+  { name: 'base', volume_pct: '0', price_pct: '0', margin_pct: '20', pe: '20', rationale: '示例：销量及单价与上年同期持平。' },
+  { name: 'bull', volume_pct: '10', price_pct: '5', margin_pct: '25', pe: '25', rationale: '示例：动销改善，价格及利润率回升。' },
+]
+export const ASSUMPTION_FIELDS = [
+  ['volume_pct', '销量同比（%）'], ['price_pct', '售价同比（%）'], ['margin_pct', '四季度归母净利率（%）'], ['pe', '市盈率（倍）'],
+] as const
 export const SCENARIO_FORMULA = '四季度营收 = 上年同期营收 × (1 + 销量同比) × (1 + 价格同比)，四季度归母净利润 = 四季度营收 × 四季度归母净利率。全年 EPS = 全年归母净利润 ÷ 股本，每股估值 = EPS × PE。'
 
 // Move decimal point by eight places without using a floating-point number.
@@ -66,10 +75,9 @@ export function splitScenarioNotes(notes: string[]) {
   return { methodology: notes.slice(0, 6), conclusions: notes.slice(6) }
 }
 
-const escapeHtml = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
 const cells = (values: unknown[]) => values.map(value => `<td>${escapeHtml(value)}</td>`).join('')
 const headingCells = (values: unknown[]) => values.map(value => `<th scope="col">${escapeHtml(value)}</th>`).join('')
-const bullets = (values: string[]) => `<ul>${values.map(value => `<li>${escapeHtml(value)}</li>`).join('')}</ul>`
+const bullets = (values: string[]) => `<ul>${values.map(value => `<li>${formatAnswerHtml(value)}</li>`).join('')}</ul>`
 
 function reportLink(url: string, label: string) {
   const publicUrl = safeScenarioUrl(url, false)
@@ -83,7 +91,7 @@ export function scenarioReportHtml(result: ScenarioResult, advice: ScenarioAdvic
   const { methodology, conclusions } = splitScenarioNotes(notes)
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>
   ${reportPalette}
-  body{font:14px/1.65 system-ui,sans-serif;background:var(--paper);color:var(--text);max-width:1050px;margin:30px auto;padding:0 20px}h1{font:700 28px/1.4 var(--heading-font)}h2{font:700 18px/1.4 var(--heading-font);border-bottom:1px solid var(--line);padding-bottom:4px;color:var(--accent);margin-top:25px}table{border-collapse:collapse;width:100%;font-size:12px;background:var(--card)}th,td{padding:7px;border:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:var(--wash)}p,li{overflow-wrap:anywhere}a{color:var(--accent)}small{color:var(--muted)}@media print{body{margin:0;padding:0;background:white}h2{break-after:avoid}tr{break-inside:avoid}a{color:inherit}table{font-size:10px}}</style></head><body>
+  body{font:14px/1.65 system-ui,sans-serif;background:var(--paper);color:var(--text);max-width:1050px;margin:30px auto;padding:0 20px}h1{font:700 28px/1.4 var(--heading-font)}h2{font:700 18px/1.4 var(--heading-font);border-bottom:1px solid var(--line);padding-bottom:4px;color:var(--accent);margin-top:25px}table{border-collapse:collapse;width:100%;font-size:12px;background:var(--card)}th,td{padding:7px;border:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:var(--wash)}p,li{overflow-wrap:anywhere}a,strong{color:var(--accent)}small{color:var(--muted)}@media print{body{margin:0;padding:0;background:white}h2{break-after:avoid}tr{break-inside:avoid}a{color:inherit}table{font-size:10px}}</style></head><body>
   <h1>${escapeHtml(title)}</h1><p>按已披露三季报及示例假设测算（假设可由研究者编辑）。仅供研究。</p>
   <h2>财报基线</h2><p>前三季度营收 ${escapeHtml(displayAmount(baseline.actual_revenue_yuan))} 亿元，归母净利润 ${escapeHtml(displayAmount(baseline.actual_profit_yuan))} 亿元。上年四季度营收 ${escapeHtml(displayAmount(baseline.prior_q4_revenue_yuan))} 亿元，归母净利润 ${escapeHtml(displayAmount(baseline.prior_q4_profit_yuan))} 亿元，归母净利率 ${escapeHtml(baseline.prior_q4_margin_pct ?? '—')}%。</p>
   ${baseline.annual_revision ? `<p>${escapeHtml(baseline.annual_revision.text)} · ${reportLink(baseline.annual_revision.public_source_url, '上年年报 P' + baseline.annual_revision.page)}</p>` : ''}
@@ -93,7 +101,7 @@ export function scenarioReportHtml(result: ScenarioResult, advice: ScenarioAdvic
   ${inputs.target_profit_yuan || inputs.target_revenue_yuan ? `<p>${inputs.target_profit_yuan ? `原全年归母净利润预测 ${escapeHtml(yuanToBillions(inputs.target_profit_yuan))} 亿元。` : ''}${inputs.target_revenue_yuan ? `原全年营收预测 ${escapeHtml(yuanToBillions(inputs.target_revenue_yuan))} 亿元。` : ''}来源 ${escapeHtml(inputs.forecast_source)}</p>` : ''}
   <h2>三种情景假设</h2><p>${escapeHtml(SCENARIO_FORMULA)}</p><table><thead><tr>${headingCells(['情景', '销量同比%', '价格同比%', '归母净利率%', 'PE（倍）', '依据'])}</tr></thead><tbody>${inputs.scenarios.map(assumption => `<tr>${cells([SCENARIO_LABELS[assumption.name], assumption.volume_pct, assumption.price_pct, assumption.margin_pct, assumption.pe, assumption.rationale])}</tr>`).join('')}</tbody></table>
   <h2>情景估值结果</h2><p>估值区间 ${escapeHtml(displayPrice(range.low_yuan))} 至 ${escapeHtml(displayPrice(range.high_yuan))} 元/股。</p><table><thead><tr>${headingCells(['情景', ...columns.map(column => column.title)])}</tr></thead><tbody>${result.rows.map(row => `<tr>${cells([SCENARIO_LABELS[row.name], ...columns.map(column => column.value(row))])}</tr>`).join('')}</tbody></table>${conclusions.length ? '<h3>测算结论</h3>' + bullets(conclusions) : ''}<h3>计算口径</h3>${bullets(methodology)}
-  ${advice ? `<h2>模型证据分析</h2><p>${escapeHtml(advice.analysis.summary)}</p><h3>假设核查</h3>${bullets(advice.analysis.assumption_checks.map(check => `${check.claim}（${check.evidence_ids.join('、')}）`))}<h3>风险</h3>${bullets(advice.analysis.risks)}<h3>后续核查</h3>${bullets(advice.analysis.next_steps)}<h3>证据原文</h3><ul>${advice.evidence.map(evidence => `<li>${reportLink(evidence.public_source_url, `${evidence.id} ${evidence.label} P${evidence.page}`)}<br>${escapeHtml(evidence.quote)}</li>`).join('')}</ul>` : ''}
+  ${advice ? `<h2>模型证据分析</h2><p>${formatAnswerHtml(advice.analysis.summary)}</p><h3>假设核查</h3>${bullets(advice.analysis.assumption_checks.map(check => `${check.claim}（${check.evidence_ids.join('、')}）`))}<h3>风险</h3>${bullets(advice.analysis.risks)}<h3>后续核查</h3>${bullets(advice.analysis.next_steps)}<h3>证据原文</h3><ul>${advice.evidence.map(evidence => `<li>${reportLink(evidence.public_source_url, `${evidence.id} ${evidence.label} P${evidence.page}`)}<br>${escapeHtml(evidence.quote)}</li>`).join('')}</ul>` : ''}
   <small>基于报告及研究假设的估值测算，非投资建议。</small></body></html>`
 }
 

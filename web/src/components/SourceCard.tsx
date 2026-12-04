@@ -7,13 +7,14 @@ export default function SourceCard({ source, numbers, defaultOpen = false, index
   defaultOpen?: boolean
   index?: number
 }) {
-  const [broken, setBroken] = useState(false)
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const badge = source.direct ? '页码直达' : index === 0 ? '最佳匹配' : ''
   const company = source.company_code === '000858' ? '五粮液 ' : source.company_code === '600519' ? '贵州茅台 ' : ''
   const report = source.report_type === 'interim' ? '中报' : '年报'
   const period = source.year + (source.report_type === 'interim' ? '年中报' : '年报')
-  const imageUrl = source.highlight_url ?? (source.report_type !== 'interim' && source.company_code !== '000858' && numbers.length
-    ? cropUrl(source.year, source.page, numbers) : null)
+  const imageUrl = source.highlight_url ?? (source.report_type !== 'interim' && numbers.length
+    ? cropUrl(source.year, source.page, numbers, source.company_code) : null)
+  const broken = imageUrl !== null && imageUrl === failedUrl
   return (
     <details className="source-card" open={defaultOpen}>
       <summary>
@@ -34,12 +35,12 @@ export default function SourceCard({ source, numbers, defaultOpen = false, index
             src={imageUrl}
             alt={`坐标高亮：${company}${period} P${source.page}`}
             loading={defaultOpen ? 'eager' : 'lazy'}
-            onError={() => setBroken(true)}
+            onError={() => setFailedUrl(imageUrl)}
           />
           <p className="crop-caption">{period} P{source.page} 原文横带</p>
         </>
       )}
-      {broken && <p className="crop-missing">{source.highlight_url ? '高亮图暂不可用，可打开年报原文。' : '坐标高亮加载失败：该页未定位到被引数字'}</p>}
+      {broken && <p className="crop-missing">这页暂时无法标出数字，可打开原文查看。</p>}
       {source.snippet && <p className="source-snippet">{source.snippet}</p>}
     </details>
   )

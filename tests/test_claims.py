@@ -146,6 +146,13 @@ def test_generate_calc_uses_program_value():
     assert "200-150 = 50" in ans.calc_note
     assert "模型原写 99" in ans.calc_note
 
+def test_attribute_preserves_table_rows_and_blank_line():
+    table = "| 年份 | 金额 |\n| --- | --- |\n| 2024 | 123.45 元 |\n\n## 变动"
+    hits = [{"id": "table", "year": 2024, "page": 3, "text": "金额 123.45 元", "score": 1.0}]
+    answer, _, _ = claims.attribute_text(table, hits)
+    assert "| 2024 | 123.45 元 | [来源: 2024年报 P3]\n\n## 变动" in answer
+
+
 def test_attribute_splits_pages_per_sentence():
     hits = [
         {"id": "a", "year": 2024, "page": 8, "text": "营业总收入 174,144,069,958.25 元"},

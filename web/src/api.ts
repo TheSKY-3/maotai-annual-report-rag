@@ -30,6 +30,7 @@ export interface AskMeta {
   steps?: Step[]
   followups?: string[]
   comparison?: PeerComparison | null
+  chart_comparison?: PeerComparison | null
 }
 
 export type StreamEvent =
@@ -96,41 +97,63 @@ export async function streamAsk(
   }
 }
 
-export function cropUrl(year: number, page: number, numbers: string[]): string {
-  return `/cite_crop?year=${year}&page=${page}&numbers=${encodeURIComponent(numbers.join(','))}`
+export function cropUrl(year: number, page: number, numbers: string[], companyCode?: string): string {
+  const params = new URLSearchParams({ year: String(year), page: String(page) })
+  if (companyCode === '000858') params.set('company_code', companyCode)
+  numbers.slice(0, 40).forEach(number => params.append('number', number))
+  return '/cite_crop?' + params
 }
 
 const fmtArg = (v: unknown) => (Array.isArray(v) ? `[${v.join(', ')}]` : String(v))
 
 /** 与后端 agent status 同格式：调用 tool（k: v、…），取回 N 个片段。 */
 export function stepLabel(s: Step): string {
+  if (s.tool === 'plot_metric' && s.n_hits > 0) {
+    const type = s.args.chart_type === 'line' ? '折线图' : '柱状图'
+    return `绘制${type}（${s.args.metric}）`
+  }
   const args = Object.entries(s.args).map(([k, v]) => `${k}: ${fmtArg(v)}`).join('、')
   return `调用 ${s.tool}（${args}），取回 ${s.n_hits} 个片段`
 }
 
-const CITE_RE = /\[来源[^\]]*\]/g
-const LIST_MARK_RE = /^\s*\d{1,2}[.、)]\s*/gm
-const UNIT = '(?:万亿元|亿元|百万元|千万元|千元|万元|元|亿|万|千|%|％)?'
-const NUM_RE = new RegExp(
-  `\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?${UNIT}|\\d+(?:\\.\\d+)?${UNIT}`, 'g')
+const LIST_MARK_RE = /^[ \t]*\d{1,2}[.、)][ \t]+/gm
+const NUM_RE = /(?<![\d.])[−-]?(?:\d{1,3}(?:[,，]\d{3})+|\d+)(?:\.\d+)?(?:[ \t]*(?:万亿元|亿元|百万元|千万元|千元|万元|元|亿|万|千|%|％))?/g
 
-/** 答案里待坐标核验的指标数字：剥出处与列举序号、跳过年份（与后端同约定）。
- *  已标「计算得出」的数排除在外——那是模型算的，年报纸上没有，送进红框
- *  只会框不出来，而界面写着「红框 = 答案引用的数字」，等于承诺做不到的事。 */
-export function answerNumbers(answer: string): string[] {
-  const body = answer.replace(CITE_RE, '').replace(LIST_MARK_RE, '')
-  const seen: string[] = []
+function citesPage(citation: string, source: Source) {
+  const reports = [...citation.matchAll(/(贵州茅台|茅台|五粮液)?\s*(20\d{2})\s*年(?:年)?报/g)]
+  return reports.some((match, index) => {
+    const [, company, year] = match
+    const code = company === '五粮液' ? '000858' : company ? '600519' : null
+    if (Number(year) !== source.year || (code && source.company_code && code !== source.company_code)) return false
+    const pages = citation.slice(match.index + match[0].length, reports[index + 1]?.index)
+    return [...pages.matchAll(/[Pp]\s*(\d+)|第\s*(\d+)\s*页/g)]
+      .some(page => Number(page[1] ?? page[2]) === source.page)
+  })
+}
+
+/** 只把引用该页的报表数字送去定位。计算结果、约数、年份和页码不作为定位目标。 */
+export function answerNumbers(answer: string, source?: Source): string[] {
+  const segments = splitCitations(answer)
+  const cited = segments.some(segment => segment.type === 'cite')
+  const chunks = segments.filter((segment, index) => segment.type === 'text' &&
+    (!source || !cited || (segments[index + 1]?.type === 'cite' && citesPage(segments[index + 1].value, source))))
+  const body = chunks.map(segment => segment.value).join('\n').replace(LIST_MARK_RE, '')
+  const seen = new Set<string>()
   for (const m of body.matchAll(NUM_RE)) {
-    const raw = m[0]
+    const raw = m[0].replace(/^−/, '-')
     if (/^20\d{2}$/.test(raw)) continue
-    if (seen.includes(raw)) continue
-    const at = (m.index ?? 0) + raw.length
-    // 截到下一个数字或出处标注前，避免把邻近别的数的标记算过来
-    const tail = body.slice(at, at + 40).split(/\[来源|\d/)[0]
-    if (tail.includes('计算得出')) continue
-    seen.push(raw)
+    const before = body.slice(Math.max(0, m.index - 10), m.index)
+    if (/(?:约|大约|近|[Pp]|第)[ \t]*$/.test(before)) continue
+    const end = m.index + m[0].length
+    const tail = body.slice(end, end + 40).split(/[\d\n。；]/)[0]
+    if (/计算得出|计算所得/.test(tail)) continue
+    // A change computed from two reported amounts is not a reported figure.
+    const clause = body.slice(end).split(/[\n。；]/)[0]
+    if (/(?:减少|增加|相差|差额|减少额|增加额)(?:了|为)?[：:\s*]*$/.test(before)
+      && /^[\s*]*[（(]\s*约/.test(clause) && /计算得出|计算所得/.test(clause)) continue
+    seen.add(raw)
   }
-  return seen
+  return [...seen]
 }
 
 export const YEARS = [2022, 2023, 2024, 2025]
@@ -156,6 +179,7 @@ export interface ComparisonExportRow {
 export interface PeerComparison {
   years: number[]
   period?: 'interim' | null
+  chart_type?: 'bar' | 'line' | null
   disclosures?: {
     company_code: string
     page: number
@@ -450,6 +474,12 @@ export function createForecast(data: ForecastInput): Promise<ForecastItem> {
   return forecastRequest('', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(data) })
 }
 
+export function previewForecast(data: Pick<ForecastInput, 'company_code' | 'year' | 'metric' | 'target_yuan'>) {
+  return forecastRequest<ForecastReview>('/preview', {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(data),
+  })
+}
+
 export function saveForecastDecision(id: string, data: ForecastDecisionInput): Promise<ForecastItem> {
   return forecastRequest('/' + encodeURIComponent(id) + '/decision', {
     method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(data),
@@ -475,6 +505,13 @@ export async function getConversation(id: string): Promise<StoredMessage[]> {
   const r = await fetch(`/conversations/${id}`)
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
   return (await r.json()).messages
+}
+
+export async function saveResearchExchange(id: string, question: string, answer: string, research: object) {
+  const response = await fetch(`/conversations/${encodeURIComponent(id)}/research`, {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ question, answer, research }),
+  })
+  if (!response.ok) throw new Error('分析已完成，暂时无法保存到对话历史。')
 }
 
 export async function deleteConversation(id: string): Promise<void> {

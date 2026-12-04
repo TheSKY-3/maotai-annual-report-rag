@@ -29,12 +29,19 @@ describe('parseSSE', () => {
 
 describe('cropUrl', () => {
   it('编码百分号与逗号', () => {
-    const url = cropUrl(2024, 26, ['11.44%', '680.93'])
-    expect(url).toBe('/cite_crop?year=2024&page=26&numbers=11.44%25%2C680.93')
+    const url = new URL(cropUrl(2024, 63, ['11.44%', '174,144,069,958.25 元']), 'https://example.com')
+    expect(url.searchParams.getAll('number')).toEqual(['11.44%', '174,144,069,958.25 元'])
   })
 })
 
 describe('answerNumbers', () => {
+  it('只给该出处页传对应原始金额，排除计算值和另一年的金额', () => {
+    const answer = '2024年营业总收入：174,144,069,958.25 元 [来源: 2024年报 P63]' +
+      '- 2025年营业总收入：172,054,171,890.91 元 [来源: 2025年报 P61]' +
+      '- 减少 **2,089,898,067.34 元**（约20.90亿元，计算得出） [来源: 2024年报 P63；2025年报 P61]'
+    expect(answerNumbers(answer, { year: 2024, page: 63 })).toEqual(['174,144,069,958.25 元'])
+    expect(answerNumbers(answer, { year: 2025, page: 61 })).toEqual(['172,054,171,890.91 元'])
+  })
   it('剥出处与列举序号、跳过年份', () => {
     const answer =
       '1. 2024年董事、监事和高级管理人员从公司获得的税前报酬总额合计为680.93。' +
@@ -50,13 +57,13 @@ describe('answerNumbers', () => {
   it('排除已标「计算得出」的数——纸上没有，红框框不出来', () => {
     const answer = '直销收入 8,454,303.19 万元（即 845.43 亿元（计算得出））；' +
       ' [来源: 2025年报 P17]'
-    expect(answerNumbers(answer)).toEqual(['8,454,303.19'])
+    expect(answerNumbers(answer)).toEqual(['8,454,303.19 万元'])
   })
 
   it('排除逗号写法的计算得出标记', () => {
     const answer = '净利润 4,259,628.69 万元（约425.96亿元，计算得出）' +
       ' [来源: 2023年报 P19]'
-    expect(answerNumbers(answer)).toEqual(['4,259,628.69'])
+    expect(answerNumbers(answer)).toEqual(['4,259,628.69 万元'])
   })
 
   it('不把邻近别的数的标记算过来', () => {

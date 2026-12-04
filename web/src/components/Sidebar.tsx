@@ -36,16 +36,22 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
   return (
     <aside className="sidebar">
       <div className="brand">
+        <span className="brand-cup" aria-hidden="true" />
         <div className="brand-name">白酒财报研究</div>
         <button className="side-collapse" onClick={onCollapse} aria-label="收起侧栏" title="收起侧栏">«</button>
       </div>
 
       <nav className="section-nav" aria-label="功能导航">
-        <button aria-pressed={mode === 'interim'} onClick={() => onMode('interim')}>财报对比</button>
-        <button aria-pressed={mode === 'forecast'} onClick={() => onMode('forecast')}>盈利预测复核</button>
-        <button aria-pressed={mode === 'scenario'} onClick={() => onMode('scenario')}>情景与估值</button>
         <button aria-pressed={mode === 'chat'} onClick={() => onMode('chat')}>对话问答</button>
-        <button aria-pressed={mode === 'compare'} onClick={() => onMode('compare')}>双年对比</button>
+        <details className="workspace-tools">
+          <summary>财报工具</summary>
+          <div>
+            <button aria-pressed={mode === 'interim'} onClick={() => onMode('interim')}>财报对比</button>
+            <button aria-pressed={mode === 'forecast'} onClick={() => onMode('forecast')}>盈利预测复核</button>
+            <button aria-pressed={mode === 'scenario'} onClick={() => onMode('scenario')}>情景与估值</button>
+            <button aria-pressed={mode === 'compare'} onClick={() => onMode('compare')}>双年对比</button>
+          </div>
+        </details>
       </nav>
 
       {(mode === 'chat' || mode === 'compare') && conversations && (
@@ -57,7 +63,7 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
       )}
 
       {mode === 'chat' && (
-        <label className="side-field">检索范围
+        <label className="side-field">年报检索范围
           <select
             value={year ?? ''}
             onChange={e => onYear(e.target.value ? Number(e.target.value) : null)}
@@ -90,10 +96,10 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
               {hasKey ? 'DeepSeek 已连接' : '待填 Key · 当前不可用'}
             </span>
             <label className="side-field">DeepSeek API Key
-              <input type="password" value={apiKey} placeholder="sk-…（留空则用环境变量）"
+              <input type="password" value={apiKey} placeholder="粘贴 DeepSeek 提供的密钥"
                 onChange={e => onApiKey(e.target.value)} />
             </label>
-            <p className="side-caption">没有 Key？到 platform.deepseek.com 申请，一次问答约 ¥0.005。</p>
+            <p className="side-caption">{hasKey ? '服务端已配置时可以留空。' : '在 DeepSeek 开放平台创建密钥后粘贴到这里。'}</p>
           </>
         ) : (
           <>
@@ -110,7 +116,7 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
           checked={forceAgent}
           onChange={e => onForceAgent(e.target.checked)}
         />
-        强制 Agent
+        每次问答都用多步查证
       </label>
 
       <button className="clear-btn" onClick={onClear} disabled={busy || !canClear}>

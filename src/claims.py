@@ -567,6 +567,7 @@ def attribute_text(text: str, hits: list[dict], *,
     last_chosen: list[str] = []
     for unit in _UNIT_SPLIT_RE.split(body):
         if not unit.strip():
+            out.append(unit)
             continue
         plain = _PAGE_NOISE_RE.sub("", unit)
         plain = _CALC_NUM_RE.sub("", plain)
@@ -611,7 +612,8 @@ def attribute_text(text: str, hits: list[dict], *,
             for cit in chosen:
                 if cit not in cites:
                     cites.append(cit)
-            out.append(unit.rstrip() + f" [来源: {'；'.join(chosen)}]")
+            sentence = unit.rstrip()
+            out.append(sentence + f" [来源: {'；'.join(chosen)}]" + unit[len(sentence):])
             missing += remaining
         else:
             out.append(unit)

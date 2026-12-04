@@ -1,4 +1,5 @@
 import type { CashFlowFollowup, FollowupAdvice, FollowupDecision, FollowupEvidence } from './api'
+import { escapeHtml as text, formatAnswerHtml } from './answerFormatting'
 import reportPalette from './reportPalette.css?raw'
 
 export const METRICS = {
@@ -18,11 +19,6 @@ export function amount(value: string) {
 
 export function rate(evidence: Pick<FollowupEvidence, 'yoy_pct'>) {
   return evidence.yoy_pct === null ? '—' : evidence.yoy_pct + '%'
-}
-
-function text(value: string) {
-  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;').replaceAll("'", '&#39;')
 }
 
 function sourceLink(publicUrl: string, label: string) {
@@ -88,7 +84,8 @@ table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:ta
 th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
 :is(th,td):nth-child(n+2):nth-child(-n+4){text-align:right}
 thead{background:var(--paper);border-top:2px solid var(--text)}
-a{color:var(--accent);text-underline-offset:3px}
+a,strong{color:var(--accent)}
+a{text-underline-offset:3px}
 .note{margin-top:6px}
 dl{margin:0;display:grid;gap:6px}
 dt{font-weight:700} dd{margin:0}
@@ -99,7 +96,7 @@ dt{font-weight:700} dd{margin:0}
 <body><main>
 <header><p class="status">${status}</p><h1>${text(title)}</h1>
 <p class="question">${text(item.question)}</p></header>
-<section class="summary"><h2>${headline}</h2>${reason ? `<p>${text(reason)}</p>` : ''}</section>
+<section class="summary"><h2>${headline}</h2>${reason ? `<p>${formatAnswerHtml(reason)}</p>` : ''}</section>
 <section><h2>财报依据</h2>
 <div class="table"><table aria-label="现金流对照（亿元）">
 <thead><tr><th scope="col">期间</th><th scope="col">本期（亿元）</th><th scope="col">上年同期（亿元）</th>
@@ -116,8 +113,8 @@ ${disclosure ? `<p class="note">公司对经营现金流净额的说明
 ${sourceLink(disclosure.public_source_url, '三季报 P' + disclosure.page)}</p>` : ''}
 </section>
 ${!currentDecision && currentDraft ? `<section><h2>核查方案</h2>
-<dl><div><dt>下一步核查</dt><dd>${text(currentDraft.next_step)}</dd></div>
-<div><dt>何时重审</dt><dd>${text(currentDraft.reassess_when)}</dd></div></dl></section>` : ''}
+<dl><div><dt>下一步核查</dt><dd>${formatAnswerHtml(currentDraft.next_step)}</dd></div>
+<div><dt>何时重审</dt><dd>${formatAnswerHtml(currentDraft.reassess_when)}</dd></div></dl></section>` : ''}
 </main></body></html>`
 }
 

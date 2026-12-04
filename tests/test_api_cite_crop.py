@@ -25,6 +25,23 @@ def test_cite_crop_absent_number_is_404():
     assert r.status_code == 404
 
 
+def test_cite_crop_preserves_grouped_money_in_distinct_query_values():
+    r = client.get("/cite_crop", params=[
+        ("year", "2024"), ("page", "63"),
+        ("number", "174,144,069,958.25 元"), ("number", "2,089,898,067.34 元"),
+    ])
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/png"
+
+
+def test_cite_crop_uses_the_requested_company_report():
+    r = client.get("/cite_crop", params={
+        "year": 2025, "page": 7, "company_code": "000858", "number": "40,528,509,770.23 元",
+    })
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/png"
+
+
 def test_cite_crop_bad_year_is_400():
     r = client.get("/cite_crop", params={"year": 1999, "page": 26,
                                          "numbers": "680.93"})

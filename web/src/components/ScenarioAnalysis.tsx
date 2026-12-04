@@ -5,19 +5,11 @@ import {
   type ScenarioBaseline, type ScenarioEvidence, type ScenarioInputs, type ScenarioResult,
 } from '../api'
 import CopyTextButton from './CopyTextButton'
+import AnswerText from './AnswerText'
 import {
-  billionsToYuan, displayAmount, displayPrice, downloadScenarioReport, resultColumns, safeScenarioUrl,
+  ASSUMPTION_FIELDS, DEMO_SCENARIOS, billionsToYuan, displayAmount, displayPrice, downloadScenarioReport, resultColumns, safeScenarioUrl,
   SCENARIO_FORMULA, SCENARIO_LABELS, splitScenarioNotes, yuanToBillions,
 } from './scenarioReport'
-
-const DEMO_SCENARIOS: ScenarioAssumption[] = [
-  { name: 'bear', volume_pct: '-10', price_pct: '-5', margin_pct: '15', pe: '15', rationale: '示例：动销延续承压，价格及利润率下行。' },
-  { name: 'base', volume_pct: '0', price_pct: '0', margin_pct: '20', pe: '20', rationale: '示例：销量及单价与上年同期持平。' },
-  { name: 'bull', volume_pct: '10', price_pct: '5', margin_pct: '25', pe: '25', rationale: '示例：动销改善，价格及利润率回升。' },
-]
-const ASSUMPTION_FIELDS = [
-  ['volume_pct', '销量同比（%）'], ['price_pct', '价格同比（%）'], ['margin_pct', '四季度归母净利率（%）'], ['pe', 'PE（倍）'],
-] as const
 
 function EvidenceLink({ source }: { source: ScenarioEvidence }) {
   const local = safeScenarioUrl(source.report_url)
@@ -29,7 +21,7 @@ function EvidenceLink({ source }: { source: ScenarioEvidence }) {
   </span>
 }
 
-function BaselineView({ baseline }: { baseline: ScenarioBaseline }) {
+export function BaselineView({ baseline }: { baseline: ScenarioBaseline }) {
   const figures = [
     ['前三季度实际营收', baseline.actual_revenue_yuan],
     ['前三季度实际归母净利润', baseline.actual_profit_yuan],
@@ -46,7 +38,7 @@ function BaselineView({ baseline }: { baseline: ScenarioBaseline }) {
   </>
 }
 
-function ResultView({ result }: { result: ScenarioResult }) {
+export function ResultView({ result }: { result: ScenarioResult }) {
   const columns = resultColumns(result)
   const { methodology, conclusions } = splitScenarioNotes(result.notes)
   return <>
@@ -68,14 +60,14 @@ function ResultView({ result }: { result: ScenarioResult }) {
 
 function AdviceView({ advice }: { advice: ScenarioAdvice }) {
   return <div className="scenario-advice">
-    <p>{advice.analysis.summary}</p>
+    <p><AnswerText text={advice.analysis.summary} /></p>
     <h3>假设核查</h3>
-    <ul>{advice.analysis.assumption_checks.map((check, i) => <li key={i}>{check.claim} {check.evidence_ids.map(id => {
+    <ul>{advice.analysis.assumption_checks.map((check, i) => <li key={i}><AnswerText text={check.claim} /> {check.evidence_ids.map(id => {
       const evidence = advice.evidence.find(item => item.id === id)
       return evidence ? <EvidenceLink key={id} source={evidence} /> : <span key={id}>{id}</span>
     })}</li>)}</ul>
-    <h3>主要风险</h3><ul>{advice.analysis.risks.map((risk, i) => <li key={i}>{risk}</li>)}</ul>
-    <h3>后续核查</h3><ul>{advice.analysis.next_steps.map((step, i) => <li key={i}>{step}</li>)}</ul>
+    <h3>主要风险</h3><ul>{advice.analysis.risks.map((risk, i) => <li key={i}><AnswerText text={risk} /></li>)}</ul>
+    <h3>后续核查</h3><ul>{advice.analysis.next_steps.map((step, i) => <li key={i}><AnswerText text={step} /></li>)}</ul>
     <details><summary>证据原文（{advice.evidence.length} 条）</summary>
       {advice.evidence.map(evidence => <blockquote key={evidence.id}><EvidenceLink source={evidence} /><p>{evidence.quote}</p></blockquote>)}
     </details>
@@ -204,42 +196,66 @@ export default function ScenarioAnalysis({ initialForecast, modelSettings }: {
 
   return <main className="scenario-page">
     <section className="scenario-panel">
-      <div className="scenario-section-head"><h2>财报基线</h2><button type="button" className="interim-secondary" onClick={refreshBaseline} disabled={loading || !!busy}>刷新财报</button></div>
+      <div className="scenario-section-head"><h2>用哪家公司的财报？</h2><button type="button" className="interim-secondary" onClick={refreshBaseline} disabled={loading || !!busy}>刷新财报</button></div>
       <fieldset disabled={!!busy} className="scenario-fields scenario-selector">
         <label>公司<select value={company} onChange={event => changeEntity({ company: event.target.value as ScenarioInputs['company_code'] })}><option value="000858">五粮液</option><option value="600519">贵州茅台</option></select></label>
         <label>预测年度<select value={year} onChange={event => changeEntity({ year: Number(event.target.value) as ScenarioInputs['year'] })}><option value="2026">2026 年</option><option value="2025">2025 年</option></select></label>
       </fieldset>
-      {loading && <p role="status" className="forecast-note">正在读取财报基线…</p>}
+      {loading && <p role="status" className="forecast-note">正在读取前三季度实际业绩和上年四季度数据…</p>}
       {baseline && <BaselineView baseline={baseline} />}
       {loadError && <p className="error" role="alert">{loadError}</p>}
       {!loading && !baseline && <p className="forecast-note">请在盈利预测复核页导入该公司的同年三季报，或切换公司和年度。</p>}
     </section>
     <form onSubmit={event => void calculate(event)}>
       <section className="scenario-panel">
-        <h2>估值输入及来源</h2>
-        <fieldset disabled={loading || !!busy} className="scenario-fields">
-          <label>总股本（股）<input inputMode="numeric" value={shares} placeholder="请输入披露的总股本" onChange={event => { changeText(setShares, event.target.value); setShareSource('') }} /></label>
-          <label>股本来源<input value={shareSource} placeholder="报告日期、页码或链接" onChange={event => changeText(setShareSource, event.target.value)} /></label>
-          <label>市场参考价（元/股）<input inputMode="decimal" value={marketPrice} placeholder="选填" onChange={event => changeText(setMarketPrice, event.target.value)} /></label>
-          <label>参考价日期<input type="date" value={marketDate} onChange={event => changeText(setMarketDate, event.target.value)} /></label>
-          <label className="scenario-wide">参考价来源<input value={marketSource} placeholder="选填，建议记录行情来源" onChange={event => changeText(setMarketSource, event.target.value)} /></label>
-          <label>原全年归母净利润预测（亿元）<input inputMode="decimal" value={targetProfit} placeholder="选填" onChange={event => changeText(setTargetProfit, event.target.value)} /></label>
-          <label>原全年营业收入预测（亿元）<input inputMode="decimal" value={targetRevenue} placeholder="选填" onChange={event => changeText(setTargetRevenue, event.target.value)} /></label>
-          <label className="scenario-wide">原预测来源<input value={forecastSource} placeholder="报告及预测日期" onChange={event => changeText(setForecastSource, event.target.value)} /></label>
-        </fieldset>
-        {!sharesValid && shares && <p className="forecast-input-error">请输入正整数股本。</p>}
-        {!marketValid && <p className="forecast-input-error">市场参考价、日期和来源需同时填写。</p>}
-        {targetError && <p className="forecast-input-error">请输入有效预测金额，最多十位小数，营业收入不能为负。</p>}
-        {!targetsValid && !targetError && <p className="forecast-input-error">请填写原预测来源。</p>}
+        <h2>计算每股估值用的总股数</h2>
+        {sharesValid && shareSource && <p className="form-hint">本次使用 {BigInt(shares.trim().split('.')[0]).toLocaleString('zh-CN')} 股。出处为 {shareSource}。</p>}
+        {!sharesValid && baseline && !loading && <p className="form-hint">还需要总股数才能把利润换算成每股收益，请从公司财报补填。</p>}
+        <details className="scenario-input-group" open={Boolean(baseline && !baseline.shares) || undefined}>
+          <summary>{baseline?.shares ? '修改股数或出处' : '补填总股数和出处'}</summary>
+          <fieldset disabled={loading || !!busy} className="scenario-fields">
+            <label>公司总股数（股）<input inputMode="numeric" value={shares} placeholder="填股数，例如 3881608005" onChange={event => { changeText(setShares, event.target.value); setShareSource('') }} /></label>
+            <label>在哪份财报查到的？
+              <input value={shareSource} placeholder="例如 2026 年三季报第 6 页" onChange={event => changeText(setShareSource, event.target.value)} />
+            </label>
+          </fieldset>
+          {!sharesValid && shares && <p className="forecast-input-error">请按「股」填写大于零的整数。</p>}
+          {sharesValid && !shareSource.trim() && <p className="forecast-input-error">请注明总股数来自哪份财报。</p>}
+        </details>
+        <details className="scenario-input-group" open={!marketValid || undefined}>
+          <summary>和某天的股价比较（选填）</summary>
+          <p className="form-hint">填写当天的股价、日期和行情出处，就能看到各情景估值比这笔股价高或低多少。</p>
+          <fieldset disabled={loading || !!busy} className="scenario-fields">
+            <label>市场参考价（元/股）<input inputMode="decimal" value={marketPrice} placeholder="例如 75.00" onChange={event => changeText(setMarketPrice, event.target.value)} /></label>
+            <label>参考价日期<input type="date" value={marketDate} onChange={event => changeText(setMarketDate, event.target.value)} /></label>
+            <label className="scenario-wide">参考价来源<input value={marketSource} placeholder="例如 深交所当日收盘价" onChange={event => changeText(setMarketSource, event.target.value)} /></label>
+          </fieldset>
+          {!marketValid && <p className="forecast-input-error">请填大于零的股价，并补上对应日期和行情出处。</p>}
+        </details>
+        <details className="scenario-input-group" open={Boolean(initialForecast || !targetsValid) || undefined}>
+          <summary>和之前的全年预测比较（选填）</summary>
+          <p className="form-hint">可填营收或利润其中一项，再注明预测出处。结果会显示比原预测多或少多少。</p>
+          <fieldset disabled={loading || !!busy} className="scenario-fields">
+            <label>原全年归母净利润预测（亿元）<input inputMode="decimal" value={targetProfit} placeholder="例如 151.04" onChange={event => changeText(setTargetProfit, event.target.value)} /></label>
+            <label>原全年营业收入预测（亿元）<input inputMode="decimal" value={targetRevenue} placeholder="填当时预计的全年营收" onChange={event => changeText(setTargetRevenue, event.target.value)} /></label>
+            <label className="scenario-wide">原预测来源<input value={forecastSource} placeholder="例如 某证券中报点评及发布日期" onChange={event => changeText(setForecastSource, event.target.value)} /></label>
+          </fieldset>
+          {targetError && <p className="forecast-input-error">请填有效金额，最多十位小数，营业收入不能为负。</p>}
+          {!targetsValid && !targetError && <p className="forecast-input-error">请补充原预测出自哪份研报或哪次内部测算。</p>}
+        </details>
       </section>
       <section className="scenario-panel">
         <div className="scenario-section-head"><h2>示例假设 · 可编辑</h2><button type="button" className="interim-secondary" onClick={resetDemo} disabled={!!busy}>恢复示例</button></div>
-        <p className="forecast-note">{SCENARIO_FORMULA}</p>
+        <p className="form-hint">销量和售价都和去年四季度比。下降 5% 填 -5，持平填 0。归母净利率是每 100 元营收对应的归母净利润。市盈率填倍数，例如 20。</p>
+        <details className="scenario-methodology"><summary>查看计算公式</summary><p className="forecast-note">{SCENARIO_FORMULA}</p></details>
         <div className="scenario-cards">
           {assumptions.map((assumption, index) => <fieldset className={`scenario-card ${assumption.name}`} disabled={!!busy} key={assumption.name}>
             <legend>{SCENARIO_LABELS[assumption.name]}</legend>
             {ASSUMPTION_FIELDS.map(([field, label]) => <label key={field}>{label}<input aria-label={`${SCENARIO_LABELS[assumption.name]} ${label}`} inputMode="decimal" value={assumption[field]} onChange={event => changeAssumption(index, field, event.target.value)} /></label>)}
-            <label>假设依据<textarea aria-label={`${SCENARIO_LABELS[assumption.name]} 假设依据`} rows={3} value={assumption.rationale} onChange={event => changeAssumption(index, 'rationale', event.target.value)} /></label>
+            <label>为什么这么估？
+              <textarea aria-label={`${SCENARIO_LABELS[assumption.name]} 假设依据`} rows={3} value={assumption.rationale}
+                placeholder="例如 渠道库存仍偏高，预计四季度销量承压" onChange={event => changeAssumption(index, 'rationale', event.target.value)} />
+            </label>
           </fieldset>)}
         </div>
         <button className="forecast-primary" type="submit" disabled={!canCalculate}>{busy === 'calculate' ? '正在计算…' : '计算情景估值'}</button>

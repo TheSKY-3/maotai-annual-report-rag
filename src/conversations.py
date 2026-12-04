@@ -40,6 +40,8 @@ class ConversationStore(Protocol):
     def get(self, conversation_id: str) -> list[StoredMessage]: ...
     def append(self, conversation_id: str, role: str, content: str,
                meta: dict | None = None) -> None: ...
+    def append_exchange(self, conversation_id: str, question: str,
+                        answer: str, meta: dict) -> None: ...
     def delete(self, conversation_id: str) -> None: ...
     def rename(self, conversation_id: str, title: str) -> None: ...
     def owner(self, conversation_id: str) -> str | None: ...
@@ -114,18 +116,24 @@ class SqliteConversationStore:
 
     def append(self, conversation_id: str, role: str, content: str,
                meta: dict | None = None) -> None:
+        self._append_messages(conversation_id, [(role, content, meta or {})])
+
+    def append_exchange(self, conversation_id: str, question: str,
+                        answer: str, meta: dict) -> None:
+        self._append_messages(conversation_id, [("user", question, {}), ("assistant", answer, meta)])
+
+    def _append_messages(self, conversation_id: str, messages: list[tuple[str, str, dict]]) -> None:
         now = time.time()
-        with self._lock:
-            self._conn.execute(
+        with self._lock, self._conn:
+            self._conn.executemany(
                 "INSERT INTO messages(conversation_id, role, content, meta, created_at)"
                 " VALUES(?,?,?,?,?)",
-                (conversation_id, role, content,
-                 json.dumps(meta or {}, ensure_ascii=False), now))
+                [(conversation_id, role, content, json.dumps(meta, ensure_ascii=False), now)
+                 for role, content, meta in messages])
             self._rev += 1
             self._conn.execute(
                 "UPDATE conversations SET updated_at=?, rev=? WHERE id=?",
                 (now, self._rev, conversation_id))
-            self._conn.commit()
 
     def delete(self, conversation_id: str) -> None:
         with self._lock:

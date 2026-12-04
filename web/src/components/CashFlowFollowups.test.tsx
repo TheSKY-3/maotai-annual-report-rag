@@ -55,7 +55,7 @@ it('保存中报的问题，导入三季报，记录决定并复制带出处的�
         reason: '累计回款仍偏弱。',
         next_step: '核对年报中的销售收款。',
         reassess_when: '回款重新下滑时复核预测。',
-        evidence: [{ ...latest, label: '三季报合并现金流量表' }],
+        evidence: [{ ...latest, id: 'q3-cash-flow', label: '三季报合并现金流量表' }],
         quarter_delta: { current_yuan: '12000000000.00', previous_yuan: '10000000000.00', yoy_pct: '20.00' },
       })
     }
@@ -73,7 +73,7 @@ it('保存中报的问题，导入三季报，记录决定并复制带出处的�
   expect(screen.queryByRole('button', { name: '生成复核建议' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '生成一页报告' })).not.toBeInTheDocument()
 
-  fireEvent.change(screen.getByRole('textbox', { name: '三季报 PDF 直链' }), { target: { value: quarterUrl } })
+  fireEvent.change(screen.getByRole('textbox', { name: '三季报 PDF 链接' }), { target: { value: quarterUrl } })
   fireEvent.click(screen.getByRole('button', { name: '导入三季报' }))
   const table = await screen.findByRole('table', { name: '回款能否改善？的财报对照' })
   expect(within(table).getByText('-60.00%')).toBeVisible()
@@ -97,7 +97,7 @@ it('保存中报的问题，导入三季报，记录决定并复制带出处的�
   expect(preview.getAttribute('srcdoc')).toContain(latest.public_source_url)
   const plan = '核对年报 <四季度> 销售收款。'
   fireEvent.click(within(reportEditor).getByRole('button', { name: '编辑报告草稿' }))
-  fireEvent.change(within(reportEditor).getByRole('textbox', { name: '报告下一步核查' }), { target: { value: plan } })
+  fireEvent.change(within(reportEditor).getByRole('textbox', { name: '下一步要查什么？' }), { target: { value: plan } })
   expect(preview.getAttribute('srcdoc')).toContain('核对年报 &lt;四季度&gt; 销售收款。')
   expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/advice'))).toHaveLength(1)
   fireEvent.click(within(draft).getByRole('button', { name: '带入决定表单' }))
@@ -122,7 +122,7 @@ it('保存中报的问题，导入三季报，记录决定并复制带出处的�
   unmount()
   render(<CashFlowFollowups candidates={[]} modelSettings={{ backend: 'ollama' }} />)
   expect(await screen.findByText('已记录决定')).toBeVisible()
-  expect(screen.getByText('回款仍低于上年同期。')).toBeVisible()
+  expect(screen.getByText('回款仍低于上年同期。', { selector: '.followup-decision span' })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: '生成一页报告' }))
   expect(screen.getByTitle('一页报告预览').getAttribute('srcdoc')).toBe(confirmedHtml)
   expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/advice'))).toHaveLength(1)

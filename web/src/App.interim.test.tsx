@@ -56,14 +56,16 @@ it('补齐中报，对比并复制带原文的周报摘要，再进入追问', a
   vi.stubGlobal('navigator', { clipboard: { writeText } })
 
   render(<App />)
+  fireEvent.click(screen.getByText('财报工具'))
+  fireEvent.click(screen.getByRole('button', { name: '财报对比' }))
   expect(screen.getByRole('heading', { name: '财报对比' })).toBeVisible()
   expect(await screen.findByText('缺少中报')).toBeVisible()
   const compare = screen.getByRole('button', { name: '查看现金流对比' })
   expect(compare).toBeDisabled()
-  expect(screen.queryByRole('textbox', { name: '巨潮资讯 PDF 直链' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('textbox', { name: '半年度报告 PDF 链接' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '补充财报' }))
 
-  fireEvent.change(screen.getByRole('textbox', { name: '巨潮资讯 PDF 直链' }), {
+  fireEvent.change(screen.getByRole('textbox', { name: '半年度报告 PDF 链接' }), {
     target: { value: wuliangye.source_url },
   })
   fireEvent.click(screen.getByRole('button', { name: '导入中报' }))
@@ -132,6 +134,8 @@ it('已有两份最近中报时打开首页即展示现金流表', async () => {
   })
   vi.stubGlobal('fetch', fetchMock)
   render(<App />)
+  fireEvent.click(screen.getByText('财报工具'))
+  fireEvent.click(screen.getByRole('button', { name: '财报对比' }))
   expect(await screen.findByRole('table', { name: '合并经营现金流净额' })).toBeVisible()
   expect(fetchMock.mock.calls.filter(([url]) => url === '/ask')).toHaveLength(1)
   expect(screen.queryByRole('button', { name: '云端 DeepSeek' })).not.toBeInTheDocument()

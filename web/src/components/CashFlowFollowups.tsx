@@ -6,6 +6,7 @@ import {
 } from '../api'
 import { ACTIONS, METRICS, amount, cashFlowReportHtml, downloadCashFlowReport, rate } from '../cashFlowReport'
 import CopyTextButton from './CopyTextButton'
+import AnswerText from './AnswerText'
 
 const STATUS = {
   awaiting_report: '待导入同年三季报',
@@ -51,9 +52,9 @@ function AdviceDraft({ draft, onApply }: { draft: FollowupAdvice; onApply: () =>
     <section className="followup-disclosure followup-advice" aria-label="复核建议草稿" aria-live="polite">
       <h4>复核建议草稿 · {draft.action ? ACTIONS[draft.action] : '证据不足'}</h4>
       <dl>
-        <div><dt>依据</dt><dd>{draft.reason}</dd></div>
-        <div><dt>下一步核查</dt><dd>{draft.next_step}</dd></div>
-        <div><dt>何时重审</dt><dd>{draft.reassess_when}</dd></div>
+        <div><dt>依据</dt><dd><AnswerText text={draft.reason} /></dd></div>
+        <div><dt>下一步核查</dt><dd><AnswerText text={draft.next_step} /></dd></div>
+        <div><dt>何时重审</dt><dd><AnswerText text={draft.reassess_when} /></dd></div>
       </dl>
       <p className="interim-note">
         三季度单季推算 {amount(draft.quarter_delta.current_yuan)} 亿元，上年同期 {amount(draft.quarter_delta.previous_yuan)} 亿元，
@@ -97,7 +98,7 @@ function ReviewReport({ item, latest, draft, decision, onEdit, onClose }: {
       </div>
       {editing && !decision && draft && (
           <div className="followup-form">
-            <label>报告建议
+            <label>报告建议采取什么行动？
               <select value={draft.action ?? ''} onChange={event => onEdit({
                 ...draft, action: (event.target.value || null) as FollowupAdvice['action'],
               })}>
@@ -105,16 +106,16 @@ function ReviewReport({ item, latest, draft, decision, onEdit, onClose }: {
                 {Object.entries(ACTIONS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select>
             </label>
-            <label className="followup-wide">报告依据
-              <textarea rows={2} maxLength={120} value={draft.reason}
+            <label className="followup-wide">哪条财报数据支持这条建议？
+              <textarea rows={2} maxLength={120} value={draft.reason} placeholder="例如 前三季度累计回款仍低于上年同期"
                 onChange={event => onEdit({ ...draft, reason: event.target.value })} />
             </label>
-            <label className="followup-wide">报告下一步核查
-              <textarea rows={2} maxLength={120} value={draft.next_step}
+            <label className="followup-wide">下一步要查什么？
+              <textarea rows={2} maxLength={120} value={draft.next_step} placeholder="例如 等年报发布后核对四季度回款"
                 onChange={event => onEdit({ ...draft, next_step: event.target.value })} />
             </label>
-            <label className="followup-wide">报告何时重审
-              <textarea rows={2} maxLength={120} value={draft.reassess_when}
+            <label className="followup-wide">什么情况下要重新评估？
+              <textarea rows={2} maxLength={120} value={draft.reassess_when} placeholder="例如 四季度回款同比转为下降时"
                 onChange={event => onEdit({ ...draft, reassess_when: event.target.value })} />
             </label>
           </div>
@@ -183,7 +184,7 @@ function ReviewDecision({ item, latest, busy, onSave, modelSettings }: {
 
   return (
     <>
-      {saved && <p className="followup-decision"><strong>{ACTIONS[saved.action]}</strong> · {saved.reason}</p>}
+      {saved && <p className="followup-decision"><strong>{ACTIONS[saved.action]}</strong> · <AnswerText text={saved.reason} /></p>}
       <div className="interim-actions">
         <button className="compare-run" type="button" disabled={busy !== null || generating}
           aria-expanded={showReport} onClick={openReport}>生成一页报告</button>
@@ -200,12 +201,13 @@ function ReviewDecision({ item, latest, busy, onSave, modelSettings }: {
         <label>负责人决定
           <select required value={action} disabled={busy !== null}
             onChange={event => setAction(event.target.value as FollowupAction | '')}>
-            <option value="">请选择</option>
+            <option value="">选择继续跟踪、重审预测或结束</option>
             {Object.entries(ACTIONS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>
         <label className="followup-wide">决定依据
           <textarea required rows={2} maxLength={500} value={reason} disabled={busy !== null}
+            placeholder="例如 回款降幅有所收窄，等年报再看能否持续"
             onChange={event => setReason(event.target.value)} />
         </label>
         <div className="interim-actions followup-wide">
@@ -367,14 +369,14 @@ export default function CashFlowFollowups({ candidates, modelSettings }: {
       {loading && <p className="interim-note" role="status">正在读取跟踪事项…</p>}
       {candidates.length > 0 && (
         <form className="followup-form" onSubmit={event => void add(event)}>
-          <label>中报公司
+          <label>从哪份中报开始跟踪？
             <select value={reportId} onChange={event => setSelected(event.target.value)} disabled={busy !== null}>
               {candidates.map(report => <option key={report.id} value={report.id}>
                 {report.company_name} · {report.year} 年中报
               </option>)}
             </select>
           </label>
-          <label>跟踪指标
+          <label>想持续观察哪项数据？
             <select value={metric} onChange={event => setMetric(event.target.value as FollowupMetric)} disabled={busy !== null}>
               {Object.entries(METRICS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
@@ -392,9 +394,10 @@ export default function CashFlowFollowups({ candidates, modelSettings }: {
       )}
       {items.length > 0 && (
         <form className="interim-import" onSubmit={event => { event.preventDefault(); if (url.trim()) void refresh(url.trim()) }}>
-          <label>三季报 PDF 直链
+          <p className="form-hint followup-wide">在巨潮资讯打开跟踪公司同年的三季报完整版，复制浏览器地址栏，用新一期的数据验证上面的问题。</p>
+          <label>三季报 PDF 链接
             <input type="url" required value={url} disabled={busy !== null} onChange={event => setUrl(event.target.value)}
-              placeholder="https://static.cninfo.com.cn/finalpage/…" />
+              placeholder="粘贴以 .PDF 结尾的链接" />
           </label>
           <button className="interim-secondary" disabled={loading || busy !== null || !url.trim()}>
             {busy === 'import' ? '正在导入…' : '导入三季报'}

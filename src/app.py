@@ -301,6 +301,7 @@ CSS = """
   font-size: 12.5px; font-weight: 600; margin: 1px 4px 1px 2px;
   white-space: nowrap;
 }
+.mt-answer-emphasis { color: var(--blue); font-weight: 750; }
 
 /* ---- 表格：财务数字右对齐 + 等宽数位 ---- */
 [data-testid="stMarkdownContainer"] table, [data-testid="stTable"] table {
@@ -470,11 +471,13 @@ def generate(question: str, year: int | None = None,
 
 
 _CITE_TAG_RE = re.compile(r"\[来源[:：]\s*([^\]]+)\]")
+_ANSWER_EMPHASIS_RE = re.compile(r"(\*{2,3}|_{2,3})([^\n]+?)\1")
 
 
 def fmt_answer(text: str) -> str:
-    """答案里的 [来源: ...] 渲染成出处 tag，其余内容转义防注入。"""
+    """转义答案，再渲染重点文字和出处。"""
     escaped = html.escape(text)
+    escaped = _ANSWER_EMPHASIS_RE.sub(r'<strong class="mt-answer-emphasis">\2</strong>', escaped)
     return _CITE_TAG_RE.sub(r'<span class="mt-cite">📄 \1</span>', escaped)
 
 

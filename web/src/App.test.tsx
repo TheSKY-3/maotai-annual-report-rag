@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -103,6 +103,12 @@ describe('App 问答主流程', () => {
       renderChat()
       fireEvent.change(screen.getByRole('textbox'), { target: { value: '对比茅台和五粮液营收同比' } })
       fireEvent.click(screen.getByRole('button', { name: '发送' }))
+      const chart = await screen.findByRole('figure', { name: '营业收入对比图' })
+      expect(within(chart).getByText('亿元')).toBeVisible()
+      expect(within(chart).getByRole('link', { name: /五粮液.*2024 年.*891.75 亿元/ }))
+        .toHaveAttribute('href', reportUrls[0])
+      expect(within(chart).getByRole('link', { name: /五粮液.*2025 年.*405.29 亿元/ }))
+        .toHaveAttribute('href', reportUrls[1])
       const button = await screen.findByRole('button', { name: '复制问答到 Excel' })
       fireEvent.click(button)
       expect(await screen.findByRole('alert')).toHaveTextContent('复制失败')
@@ -117,6 +123,67 @@ describe('App 问答主流程', () => {
     }
   })
 
+  it('中报现金流转负时将两期放在零点两侧，并链接同一份中报', async () => {
+    const reportUrl = 'https://example.com/interim.pdf#page=42'
+    const meta = {
+      ...DONE_META, answer: '经营现金流由正转负。', route: 'interim_cash_flow', sources: [],
+      comparison: {
+        years: [2025, 2026], period: 'interim', conclusion: '',
+        rows: [{ company_code: '000858', company_name: '五粮液', metric: '合并经营现金流净额', yoy_pct: '-120.00',
+          cells: [
+            { year: 2025, page: 42, amount_yuan: '5000000000', public_source_url: reportUrl },
+            { year: 2026, page: 42, amount_yuan: '-1000000000', public_source_url: reportUrl },
+          ] }],
+      },
+    }
+    stubStream([`event: done\ndata: {"meta":${JSON.stringify(meta)}}\n\n`])
+    renderChat()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '五粮液中报现金流' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    const chart = await screen.findByRole('figure', { name: '合并经营现金流净额对比图' })
+    expect(within(chart).getByRole('link', { name: /2025 年上半年.*50.00 亿元/ }))
+      .toHaveAttribute('href', reportUrl)
+    expect(within(chart).getByRole('link', { name: /2026 年上半年.*-10.00 亿元/ }))
+      .toHaveAttribute('href', reportUrl)
+    const axis = chart.querySelector('.chart-axis')
+    const [positive, negative] = chart.querySelectorAll('.chart-bar')
+    expect(Number.parseFloat((axis as HTMLElement).style.left)).toBeCloseTo(100 / 6)
+    expect((positive as HTMLElement).style.left).toBe((axis as HTMLElement).style.left)
+    expect((negative as HTMLElement).style.left).toBe('0%')
+  })
+
+  it('茅台跨年问答直接画图，并保留 Agent 出处卡', async () => {
+    const meta = {
+      ...DONE_META, route: 'agent',
+      sources: [
+        { year: 2024, page: 63, company_code: '600519' },
+        { year: 2025, page: 61, company_code: '600519' },
+      ],
+      chart_comparison: {
+        years: [2024, 2025], conclusion: '',
+        rows: [{ company_code: '600519', company_name: '贵州茅台', metric: '营业总收入', yoy_pct: null,
+          cells: [
+            { year: 2024, page: 63, amount_yuan: '174144069958.25', public_source_url: 'https://example.com/2024.pdf#page=63' },
+            { year: 2025, page: 61, amount_yuan: '172054171890.91', public_source_url: 'https://example.com/2025.pdf#page=61' },
+          ] }],
+      },
+    }
+    stubStream([`event: done\ndata: {"meta":${JSON.stringify(meta)}}\n\n`])
+    renderChat()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '画图对比茅台2024年和2025年营业总收入' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    const chart = await screen.findByRole('figure', { name: '营业总收入对比图' })
+    expect(within(chart).getByRole('link', { name: /2025 年.*1,720.54 亿元/ })).toHaveAttribute('href', 'https://example.com/2025.pdf#page=61')
+    expect(screen.getByText('Agent 工具循环')).toBeVisible()
+    expect(screen.getByText(/证据 1 · 贵州茅台 2024年报 P63/)).toBeVisible()
+    const firstCrop = screen.getByAltText('坐标高亮：贵州茅台 2024年报 P63')
+    const secondCrop = screen.getByAltText('坐标高亮：贵州茅台 2025年报 P61')
+    expect(firstCrop).toBeVisible()
+    expect(secondCrop).toBeVisible()
+    expect(new URL(firstCrop.getAttribute('src')!, 'http://localhost').searchParams.getAll('number')).toEqual(['174144069958.25'])
+    expect(new URL(secondCrop.getAttribute('src')!, 'http://localhost').searchParams.getAll('number')).toEqual(['172054171890.91'])
+  })
+
   it('流式渲染答案并给出出处坐标图', async () => {
     stubStream([
       'event: delta\ndata: {"text":"合计为68"}\n\n',
@@ -129,6 +196,7 @@ describe('App 问答主流程', () => {
     expect(await screen.findByText(/合计为680.93/)).toBeInTheDocument()
     expect(screen.getByText(/证据 1 · 2024年报 P26/)).toBeInTheDocument()
     expect(screen.getByAltText(/坐标高亮/)).toBeInTheDocument()
+    expect(screen.queryByRole('figure')).not.toBeInTheDocument()
     vi.unstubAllGlobals()
   })
 
@@ -199,12 +267,22 @@ describe('App 预设与设置', () => {
     vi.unstubAllGlobals()
   })
 
+  it('首页可直接发起同一家公司的跨年对比', async () => {
+    const mock = stubFresh(answerEvents(BASE_META))
+    renderChat()
+    const question = '茅台2025年和2023年直销渠道的收入分别是多少？'
+    fireEvent.click(screen.getByRole('button', { name: question }))
+    await screen.findByText(/营收1,708.99亿元/)
+    expect(JSON.parse(askCalls(mock)[0][1].body).question).toBe(question)
+    vi.unstubAllGlobals()
+  })
+
   it('Key/年份/强制Agent 随请求发送', async () => {
     const mock = stubFresh(answerEvents(BASE_META))
     renderChat()
     fireEvent.change(screen.getByLabelText('DeepSeek API Key'), { target: { value: 'sk-mine' } })
-    fireEvent.change(screen.getByLabelText('检索范围'), { target: { value: '2024' } })
-    fireEvent.click(screen.getByLabelText('强制 Agent'))
+    fireEvent.change(screen.getByLabelText('年报检索范围'), { target: { value: '2024' } })
+    fireEvent.click(screen.getByLabelText('每次问答都用多步查证'))
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '营收多少？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
     await waitFor(() => expect(mock).toHaveBeenCalled())
@@ -447,8 +525,8 @@ describe('App 语料封面与出处胶囊', () => {
     await act(async () => {})
     expect(screen.getByText('怎么提问')).toBeInTheDocument()
     expect(screen.getByText(/五粮液 2024–2025 年报/)).toBeInTheDocument()
-    expect(screen.getByText(/提问时写明公司和报告年份/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /① 2024年茅台营业总收入/ }))
+    expect(screen.getByText(/可以写明公司和年份/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /2024年茅台营业总收入/ }))
       .toBeInTheDocument()
     vi.unstubAllGlobals()
   })
@@ -554,11 +632,12 @@ describe('App 双年对比', () => {
     stubCompare()
     renderChat()
     await act(async () => {})
+    fireEvent.click(screen.getByText('财报工具'))
     fireEvent.click(screen.getByRole('button', { name: '双年对比' }))
     await screen.findByRole('table', { name: '同业营收与经营现金流对比' })
-    expect(screen.getByLabelText('年报 A')).toHaveValue('2024')
-    expect(screen.getByLabelText('年报 B')).toHaveValue('2025')
-    expect(screen.getByLabelText('问题')).toHaveValue('营业总收入是多少？主要经营情况如何？')
+    expect(screen.getByLabelText('第一个年报年份')).toHaveValue('2024')
+    expect(screen.getByLabelText('第二个年报年份')).toHaveValue('2025')
+    expect(screen.getByLabelText('想对比什么？')).toHaveValue('营业总收入是多少？主要经营情况如何？')
     expect(screen.getByRole('button', { name: '开始对比' })).toBeInTheDocument()
     vi.unstubAllGlobals()
   })
@@ -566,6 +645,7 @@ describe('App 双年对比', () => {
   it('开始对比：并排渲染两年答案与出处', async () => {
     const mock = stubCompare()
     renderChat()
+    fireEvent.click(screen.getByText('财报工具'))
     fireEvent.click(screen.getByRole('button', { name: '双年对比' }))
     fireEvent.click(screen.getByRole('button', { name: '开始对比' }))
     expect(await screen.findByText('2024年营收1,708.99亿元。')).toBeInTheDocument()
@@ -588,7 +668,7 @@ describe('App 产品标题', () => {
     await act(async () => {})
     expect(screen.queryByText('溯')).toBeNull()
     expect(screen.getByText('白酒财报研究')).toHaveClass('brand-name')
-    expect(screen.getByText('年报问答 · 证据可溯')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '财报研究助手' })).toBeInTheDocument()
     expect(screen.queryByText('茅')).toBeNull()
     expect(screen.queryByText(/审计卷宗/)).toBeNull()
     vi.unstubAllGlobals()

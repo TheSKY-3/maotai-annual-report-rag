@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { answerNumbers, askOnce, YEARS, type AskMeta, type AskOpts } from '../api'
-import AnswerText from './AnswerText'
+import AnswerBody from './AnswerBody'
 import RevenueComparison from './RevenueComparison'
 import SourceCard from './SourceCard'
 
@@ -47,21 +47,21 @@ export default function CompareView({ backend, apiKey, forceAgent }: {
     <section className="compare">
       <RevenueComparison />
       <div className="compare-controls">
-        <label>年报 A
+        <label>第一个年报年份
           <select value={yearA} onChange={e => setYearA(Number(e.target.value))}>
             {YEARS.map(y => <option key={y} value={y}>{y}</option>)}
           </select>
         </label>
-        <label>年报 B
+        <label>第二个年报年份
           <select value={yearB} onChange={e => setYearB(Number(e.target.value))}>
             {YEARS.map(y => <option key={y} value={y}>{y}</option>)}
           </select>
         </label>
-        <label className="compare-q">问题
+        <label className="compare-q">想对比什么？
           <input
             value={q}
             onChange={e => setQ(e.target.value)}
-            placeholder="同一问题，两份年报并排回答"
+            placeholder="例如 经营现金流是多少，变动原因是什么？"
           />
         </label>
         <button className="compare-run" onClick={() => void run()} disabled={busy || !q.trim()}>
@@ -85,7 +85,7 @@ export default function CompareView({ backend, apiKey, forceAgent }: {
               {r.status === 'done' && r.meta && (
                 <>
                   {r.meta.refused && <span className="badge-refused">拒答</span>}
-                  <p className="answer"><AnswerText text={r.meta.answer} /></p>
+                  <div className="answer"><AnswerBody text={r.meta.answer} /></div>
                   <p className="meta">
                     <span className={`route-tag${r.meta.route === 'agent' ? ' agent' : ''}`}>
                       {r.meta.route === 'agent' ? 'Agent 工具循环' : '直通检索'}
@@ -94,9 +94,9 @@ export default function CompareView({ backend, apiKey, forceAgent }: {
                   </p>
                   {r.meta.sources.map((s, k) => (
                     <SourceCard
-                      key={`${s.year}-${s.page}`}
+                      key={`${s.year}-${s.page}-${k}`}
                       source={s}
-                      numbers={answerNumbers(r.meta!.answer)}
+                      numbers={answerNumbers(r.meta!.answer, s)}
                       defaultOpen={k === 0}
                       index={k}
                     />

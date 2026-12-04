@@ -26,7 +26,7 @@ from dataclasses import asdict
 from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from openai import APIConnectionError, APIError, AuthenticationError, OpenAI
@@ -34,17 +34,17 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from src import (
-    cash_flow_followups, cite_locate, cost, forecast_evidence, forecast_reviews, interim_reports, peer_cash_flow, peer_compare,
-    report_investigation, review_advice, scenario_advice, scenario_analysis, usage,
+    cash_flow_followups, cite_locate, cost, forecast_evidence, forecast_reviews, interim_reports, metric_tools,
+    numeric, peer_cash_flow, peer_compare, report_investigation, review_advice, scenario_advice, scenario_analysis, usage,
 )
 from src.config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, GEN_MODEL,
                         MIMO_BASE_URL, MIMO_MODEL, OLLAMA_BASE_URL, PROJECT, YEARS)
 from src.forecast_evidence import ForecastAmount, ForecastCompany, ForecastMetric, ForecastReviewResult, ForecastYear
 from src.pipeline import get_search, index_status
-from src.ask import answer_auto, answer_auto_stream
+from src.ask import answer_auto, answer_auto_stream, answer_moutai_chart
 from src.followups import gen_followups
 from src.conversations import SqliteConversationStore
-from src.peer_reports import COMPARISON_DATA, MOUTAI_CODE
+from src.peer_reports import COMPARISON_DATA, COMPANY_NAMES, MOUTAI_CODE
 
 app = FastAPI(
     title="财报 RAG API",
@@ -64,11 +64,16 @@ ModelBackend = Literal["cloud", "ollama", "mimo"]
 
 _PEER_REPORT_DIR = PROJECT / "data" / "raw_pdfs"
 _PEER_REVENUE = COMPARISON_DATA
-_WITHOUT_FOLLOWUPS = {peer_compare.ROUTE, peer_cash_flow.ROUTE, report_investigation.ROUTE, interim_reports.ROUTE}
+_WITHOUT_FOLLOWUPS = {peer_compare.ROUTE, peer_cash_flow.ROUTE, report_investigation.ROUTE, interim_reports.ROUTE, "metric_chart"}
 _PEER_REPORTS = {
     f"{company['company_code']}-{year}": report
     for company in _PEER_REVENUE["companies"]
     for year, report in company["reports"].items()
+}
+_MOUTAI_REPORT_URLS = {
+    2022: "https://static.cninfo.com.cn/finalpage/2023-03-31/1216281757.PDF",
+    2023: "https://static.cninfo.com.cn/finalpage/2024-04-03/1219506510.PDF",
+    **{year: _PEER_REPORTS[f"{MOUTAI_CODE}-{year}"]["url"] for year in COMPARISON_DATA["years"]},
 }
 
 # 单条 JSON 日志；用独立 handler 避免 uvicorn 的前缀破坏 JSON 行。
@@ -239,6 +244,7 @@ class PeerComparison(BaseModel):
     rows: list[ComparisonRow]
     conclusion: str
     period: Literal["interim"] | None = None
+    chart_type: Literal["bar", "line"] | None = None
     disclosures: list[ComparisonDisclosure] | None = None
 
 
@@ -253,6 +259,7 @@ class AskResponse(BaseModel):
     route: str = Field(default="direct",
                        description="回答路径：direct=直通检索，agent=工具调用循环，peer_comparison=同业指标对比")
     comparison: PeerComparison | None = None
+    chart_comparison: PeerComparison | None = None
     steps: list[Step] = Field(
         default=[], description="agent 路径的工具调用轨迹")
     structured: bool = Field(
@@ -386,6 +393,24 @@ class ConversationRename(BaseModel):
     title: str = Field(min_length=1, max_length=200)
 
 
+class ResearchExchange(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    answer: str = Field(min_length=1, max_length=4000)
+    research: dict
+
+
+@app.post("/conversations/{cid}/research")
+def save_research_exchange(cid: str, req: ResearchExchange,
+                           sid: str = Depends(get_session), _=Depends(_guard)) -> dict:
+    _owned(cid, sid)
+    if req.research.get("kind") not in ("prompt", "forecast", "scenario"):
+        raise HTTPException(422, "未知的分析卡片。")
+    if len(json.dumps(req.research, ensure_ascii=False)) > 50000:
+        raise HTTPException(422, "分析卡片超出保存大小。")
+    _get_store().append_exchange(cid, req.question, req.answer, {"research": req.research})
+    return {"ok": True}
+
+
 @app.get("/conversations")
 def list_conversations(sid: str = Depends(get_session)) -> dict:
     return {"conversations": [asdict(c) for c in _get_store().list(sid)]}
@@ -402,8 +427,12 @@ def get_conversation(cid: str, sid: str = Depends(get_session)) -> dict:
     _owned(cid, sid)
     messages = [asdict(m) for m in _get_store().get(cid)]
     for message in messages:
-        if message["meta"].get("route") == peer_cash_flow.ROUTE:
-            _link_report_sources(message["meta"])
+        meta = message["meta"]
+        if meta.get("route") == peer_cash_flow.ROUTE:
+            _link_report_sources(meta)
+        _attach_metric_chart(meta)
+        if meta.get("route") == "direct" and not (meta.get("refused") or meta.get("chart_comparison")):
+            _restore_requested_chart(meta)
     return {"messages": messages}
 
 
@@ -528,6 +557,65 @@ def _link_report_sources(meta: dict) -> None:
             source.pop("highlight_url", None)
 
 
+def _attach_metric_chart(meta: dict) -> None:
+    if meta.get("route") not in ("agent", "metric_chart") or meta.get("refused") or meta.get("chart_comparison"):
+        return
+
+    sources = {(source["year"], source["page"], source.get("snippet"))
+               for source in meta.get("sources", []) if source.get("company_code", MOUTAI_CODE) == MOUTAI_CODE}
+    rows = {}
+    chart_type = "line" if "折线图" in meta.get("standalone_question", "") else "bar"
+    for step in meta.get("steps", []):
+        if step["tool"] not in ("compare_metric", "plot_metric") or step["n_hits"] < 2:
+            continue
+        args = step["args"]
+        resolved = metric_tools.resolve_metric(args.get("metric", ""))
+        if not resolved or resolved[1].get("unit") != "元":
+            continue
+        key, definition = resolved
+        requested = {str(year) for year in (args.get("years") or [])}
+        cells = []
+        # Match the original tool evidence, including the metric and value, when reopening old answers.
+        for hit in metric_tools.lookup_metric(key):
+            year, page = hit["year"], hit["page"]
+            if requested and str(year) not in requested:
+                continue
+            url = _MOUTAI_REPORT_URLS.get(year)
+            if not url or (year, page, hit["text"]) not in sources:
+                continue
+            amount = numeric.parse_token(f"{definition['values'][str(year)]['value']} 元")
+            if amount:
+                cells.append({"year": year, "page": page, "amount_yuan": format(amount.value, "f"),
+                              "public_source_url": f"{url}#page={page}"})
+        if len(cells) >= 2:
+            rows[key] = {"company_code": MOUTAI_CODE, "company_name": COMPANY_NAMES[MOUTAI_CODE],
+                         "metric": definition["label"], "cells": cells, "yoy_pct": None}
+            if step["tool"] == "plot_metric" and args.get("chart_type") in ("bar", "line"):
+                chart_type = args["chart_type"]
+
+    if rows:
+        meta["chart_comparison"] = {
+            "years": sorted({cell["year"] for row in rows.values() for cell in row["cells"]}),
+            "rows": list(rows.values()), "conclusion": "", "chart_type": chart_type,
+        }
+
+
+def _restore_requested_chart(meta: dict) -> None:
+    chart = answer_moutai_chart(meta.get("standalone_question") or meta.get("question", ""))
+    if not chart or not chart["steps"]:
+        return
+    _link_report_sources(chart)
+    _attach_metric_chart(chart)
+    if "chart_comparison" not in chart:
+        return
+    meta["chart_comparison"] = chart["chart_comparison"]
+    chart_pages = {(source["year"], source["page"]) for source in chart["sources"]}
+    other_sources = [source for source in meta.get("sources", [])
+                     if source.get("company_code", MOUTAI_CODE) != MOUTAI_CODE
+                     or (source["year"], source["page"]) not in chart_pages]
+    meta["sources"] = chart["sources"] + other_sources
+
+
 @app.get("/cite_crop/cash-flow/{report_id}/{page}", response_class=Response)
 def cash_flow_citation_crop(report_id: str, page: int, _=Depends(_guard)) -> Response:
     report = _PEER_REPORTS.get(report_id)
@@ -540,17 +628,26 @@ def cash_flow_citation_crop(report_id: str, page: int, _=Depends(_guard)) -> Res
 
 
 @app.get("/cite_crop")
-def cite_crop(year: int, page: int, numbers: str, _=Depends(_guard)):
+def cite_crop(year: int, page: int, numbers: str | None = None,
+              number: Annotated[list[str] | None, Query()] = None,
+              company_code: Literal["600519", "000858"] = MOUTAI_CODE,
+              _=Depends(_guard)):
     """轴4 坐标高亮图：该页上被引数字的整行横带 PNG，供前端出处面板展示。"""
     if year not in YEARS:
         raise HTTPException(400, f"year 仅支持 {YEARS}")
     if not 1 <= page <= 600:
         raise HTTPException(400, "page 超出范围")
-    nums = [n for n in numbers.split(",") if n.strip()]
-    if not nums or len(nums) > 40:
-        raise HTTPException(400, "numbers 须为 1-40 个逗号分隔的数字")
-    path = cite_locate.page_crop(year, page, nums,
-                                 PROJECT / "docs" / "citations" / "ui")
+    nums = [n.strip() for n in (number if number is not None else (numbers or "").split(",")) if n.strip()]
+    if not nums or len(nums) > 40 or any(len(n) > 64 for n in nums):
+        raise HTTPException(400, "请提供 1–40 个待核对的数字。")
+    if company_code == MOUTAI_CODE:
+        path = cite_locate.page_crop(year, page, nums, PROJECT / "docs" / "citations" / "ui")
+    else:
+        report = _PEER_REPORTS.get(f"{company_code}-{year}")
+        if report is None:
+            raise HTTPException(404, "未找到对应的年报")
+        path = cite_locate.page_crop(year, page, nums, PROJECT / "docs" / "citations" / "ui",
+                                     pdf_path=_PEER_REPORT_DIR / report["filename"])
     if path is None:
         raise HTTPException(404, "该页未找到被引数字")
     return FileResponse(path, media_type="image/png")
@@ -785,20 +882,22 @@ def ask(req: AskRequest, _=Depends(_guard),
         raise HTTPException(400, f"year 仅支持 {YEARS}")
     if req.conversation_id:
         _owned(req.conversation_id, sid)
-    client, model = (None, "财报计算") if interim else _resolve(req.api_key, req.model, req.backend)
+    chart = answer_moutai_chart(req.question, req.year)
+    client, model = (None, "财报计算") if interim or chart else _resolve(req.api_key, req.model, req.backend)
     request_id = uuid.uuid4().hex[:12]
     started = time.perf_counter()
     bucket = None
     fus: list[str] = []
     try:
         with usage.collect() as bucket:
-            meta = answer_auto(
+            meta = chart or answer_auto(
                 client, None if interim else _get_search(), req.question, model,
                 search_kwargs={"year": req.year} if req.year is not None else None,
                 history=[m.model_dump() for m in req.history],
                 force_agent=req.agent,
             )
             _link_report_sources(meta)
+            _attach_metric_chart(meta)
             # 追问建议也算这次请求的开销，必须在 collect 块内生成
             if not meta.get("refused") and meta.get("route") not in _WITHOUT_FOLLOWUPS:
                 fus = gen_followups(client, model, req.question, meta["answer"])
@@ -850,7 +949,8 @@ def ask_stream(req: AskRequest, request: Request = None,
                       f"HttpOnly; SameSite=Lax; Path=/")
     if req.conversation_id:
         _owned(req.conversation_id, sid)
-    client, model = (None, "财报计算") if interim else _resolve(req.api_key, req.model, req.backend)
+    chart = answer_moutai_chart(req.question, req.year)
+    client, model = (None, "财报计算") if interim or chart else _resolve(req.api_key, req.model, req.backend)
     request_id = uuid.uuid4().hex[:12]
     started = time.perf_counter()
 
@@ -870,12 +970,15 @@ def ask_stream(req: AskRequest, request: Request = None,
         logged = False
         try:
             with usage.collect() as bucket:
-                it = answer_auto_stream(
-                    client, None if interim else _get_search(), req.question, model,
-                    search_kwargs={"year": req.year}
-                    if req.year is not None else None,
-                    history=[m.model_dump() for m in req.history],
-                    force_agent=req.agent)
+                if chart:
+                    it = iter(({"type": "delta", "text": chart["answer"]}, {"type": "done", "meta": chart}))
+                else:
+                    it = answer_auto_stream(
+                        client, None if interim else _get_search(), req.question, model,
+                        search_kwargs={"year": req.year}
+                        if req.year is not None else None,
+                        history=[m.model_dump() for m in req.history],
+                        force_agent=req.agent)
                 while True:
                     ev = await run_in_threadpool(_next_event, it)
                     if ev is None:
@@ -883,6 +986,7 @@ def ask_stream(req: AskRequest, request: Request = None,
                     if ev.get("type") == "done":
                         meta = dict(ev.get("meta") or {})
                         _link_report_sources(meta)
+                        _attach_metric_chart(meta)
                         fus = []
                         if not meta.get("refused") and meta.get("route") not in _WITHOUT_FOLLOWUPS:
                             # 走线程池不堵事件循环；context 被复制，用量仍记进本桶
