@@ -396,10 +396,9 @@ curl -N -X POST localhost:8000/ask/stream -H "Content-Type: application/json" \
 成本是估算值（不是账单）：按 DeepSeek 官方单价与当前时段计算，便于在
 压测/评测时设预算上限；真实账单以服务商为准。
 
-### 也可以做成 MCP 工具，接进 Claude Desktop / Cursor
+### 在 Claude Desktop 或 Cursor 里查财报和复核预测
 
-本项目还是一个 **MCP（Model Context Protocol）server**：任何 MCP 客户端
-都能把"茅台年报问答"当成一个标准工具直接调用，配置即插即用：
+已有 MCP 客户端可以连接这个本地服务，直接调用年报问答和盈利预测复核工具。
 
 ```json
 {
@@ -412,16 +411,19 @@ curl -N -X POST localhost:8000/ask/stream -H "Content-Type: application/json" \
 }
 ```
 
-本地一行即可实测（起 stdio 子进程 → 握手 → 列工具 → 真实调用一次）：
+`ask_annual_report` 返回带年报页码的文字回答。首次使用问答时加载检索模型，生成模型可通过项目 `.env` 配置。
 
-```bash
-.venv/Scripts/python.exe scripts/test_mcp_client.py "2025年比2022年净利润增长了多少？"
+`review_earnings_forecast` 支持贵州茅台和五粮液 2025、2026 年的营业收入或归母净利润。传入 `company_code`、`year`、`metric` 和 `target_yuan`（人民币元的十进制字符串）。助手可以直接读取前三季度实际、四季度达标金额和同比、同比持平时距目标的差额、核查建议及公开原文链接。工具仅从本机财报计算，无需大模型 API 密钥，可先在网页导入对应三季报并准备上年年报。 [盈利预测复核](#盈利预测复核)
+
+在 MCP 客户端里可以问「用五粮液 2026 年三季报复核全年归母净利润 151.04 亿元的预测，告诉我四季度要完成多少，附上财报原文。」同一项计算也能通过 `POST /reports/forecasts/preview` 接入内部系统。
+
+在项目根目录可以运行以下命令，直接看到五粮液案例的结构化结果。
+
+```powershell
+.\.venv\Scripts\python.exe scripts/test_mcp_client.py --forecast
 ```
 
-真实调用记录见 `results/mcp_test_answer.txt`：跨年对比题返回带两个年份
-页码出处的计算结果。server 启动时预热检索模型（数秒，之后进程内复用），
-并从项目 `.env` 兜底读取 DeepSeek Key（MCP 客户端拉起子进程时默认过滤
-密钥类环境变量，值不打印、不入日志）。
+这个案例算出四季度需实现 **53.93 亿元**归母净利润，较上年同期增长 **117.50%**。返回的三季报与年报链接均直达依据所在页。[五粮液 2026 年三季报第 8 页](https://static.cninfo.com.cn/finalpage/2026-10-28/1225630063.PDF#page=8) · [五粮液 2025 年报第 7 页](https://pdf.dfcfw.com/pdf/H2_AN202604301821851584_1.pdf#page=7)
 
 ## 小米 MiMo Flash 实测
 

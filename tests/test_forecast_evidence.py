@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -85,6 +86,45 @@ def test_no_matching_q3_returns_none(evidence):
 
     assert review("600519", 2026, "revenue", "100.00") is None
     assert review("000858", 2025, "revenue", "100.00") is None
+
+
+def test_mcp_returns_structured_forecast_review_with_report_sources(evidence, monkeypatch):
+    from mcp.shared.memory import create_connected_server_and_client_session
+    from src import mcp_server
+
+    def unexpected():
+        pytest.fail("Forecast review should use the PDF evidence without calling the model or retriever")
+
+    monkeypatch.setattr(mcp_server, "_resolve", unexpected)
+    monkeypatch.setattr(mcp_server, "_get_search", unexpected)
+
+    async def run():
+        async with create_connected_server_and_client_session(mcp_server.mcp) as session:
+            await session.initialize()
+            tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+            assert "ask_annual_report" in tools
+            tool = tools["review_earnings_forecast"]
+            assert tool.annotations.readOnlyHint
+            assert "required_q4_yuan" in tool.outputSchema["properties"]
+            args = {"company_code": "000858", "year": 2026, "metric": "net_profit",
+                    "target_yuan": "15104000000"}
+            result = await session.call_tool(tool.name, args)
+            assert not result.isError
+            payload = result.structuredContent
+            assert payload["required_q4_yuan"] == "5393352528.97"
+            assert payload["required_q4_yoy_pct"] == "117.50"
+            assert payload["latest_source"]["public_source_url"] == f"{QUARTER}#page=5"
+            assert payload["annual_source"]["public_source_url"].endswith(".pdf#page=7")
+            assert payload["annual_revision"]["page"] == 8
+
+            missing = await session.call_tool(tool.name, {**args, "year": 2025})
+            assert missing.isError and "三季报" in missing.content[0].text
+            negative = await session.call_tool(tool.name, {**args, "metric": "revenue", "target_yuan": "-1"})
+            assert negative.isError and "不能为负" in negative.content[0].text
+            bad_unit = await session.call_tool(tool.name, {**args, "target_yuan": "151.04亿元"})
+            assert bad_unit.isError
+
+    asyncio.run(run())
 
 
 def test_missing_annual_report_requires_evidence(evidence):

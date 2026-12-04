@@ -1,8 +1,7 @@
-"""茅台年报问答 · MCP server（stdio）。
+"""白酒财报问答与盈利预测复核的 MCP 服务（stdio）。
 
-把"年报问答"作为 MCP 工具暴露：任何 MCP 客户端（Claude Desktop、
-Cursor 等）接入后即可直接提问，答案自带年报页码出处，内部与
-API/界面同一条管线（直通检索 + 跨年/跨页题自动 agent 工具循环）。
+年报问答和 API 共用检索管线。盈利预测复核与网页共用财报核对及计算，
+使用本机已导入的财报，返回可直接交给其他工具的金额和出处字段。
 
 本地实测（项目根目录）:
   .venv/Scripts/python.exe scripts/test_mcp_client.py
@@ -26,13 +25,20 @@ from __future__ import annotations
 
 import os
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 
 PROJECT = Path(__file__).resolve().parent.parent
 # 客户端以脚本方式拉起本文件（sys.path[0] 是 src/），补上项目根才能 import src.*
 sys.path.insert(0, str(PROJECT))
+
+from src import forecast_evidence  # noqa: E402
+from src.forecast_evidence import (  # noqa: E402
+    ForecastAmount, ForecastCompany, ForecastMetric, ForecastReviewResult, ForecastYear,
+)
 
 
 def _load_dotenv() -> None:
@@ -60,8 +66,12 @@ _search_fn = None
 def _get_search():
     global _search_fn
     if _search_fn is None:
-        from src.pipeline import get_search
+        from src.pipeline import get_page_reader, get_search
 
+        # The sync tool runs on the server's main thread. Keep model startup
+        # logs off the stdio protocol channel and initialize only for Q&A.
+        with redirect_stdout(sys.stderr):
+            get_page_reader()
         _search_fn = get_search()
     return _search_fn
 
@@ -103,8 +113,17 @@ def ask_annual_report(question: str, year: int | None = None) -> str:
     return meta["answer"]  # 答案自带 [来源: xxxx年报 Pn] 标注
 
 
-if __name__ == "__main__":
-    from src.pipeline import get_page_reader
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+def review_earnings_forecast(company_code: ForecastCompany, year: ForecastYear,
+                             metric: ForecastMetric, target_yuan: ForecastAmount) -> ForecastReviewResult:
+    """用三季报和上一年年报复核一条全年盈利预测。返回四季度达标金额、同比及财报原页。
 
-    get_page_reader()  # 启动即预热：torch/检索模型在主线程载入，避免 Windows 下
-    mcp.run()      # 工具线程内首载 DLL 死锁；首问也无需再等模型加载
+    company_code 为贵州茅台 600519 或五粮液 000858。year 为 2025 或 2026。
+    metric 为营业收入 revenue 或归母净利润 net_profit。target_yuan 是以人民币元为单位的
+    十进制字符串，例如 151.04 亿元传 "15104000000"。调用前需已导入对应三季报。
+    """
+    return forecast_evidence.preview(company_code, year, metric, target_yuan)
+
+
+if __name__ == "__main__":
+    mcp.run()

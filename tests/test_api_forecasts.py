@@ -55,6 +55,15 @@ def setup(monkeypatch, tmp_path):
     return evidence
 
 
+def test_preview_does_not_save_forecast(setup):
+    with TestClient(api.app) as client:
+        inputs = {field: PLAN[field] for field in ("company_code", "year", "metric", "target_yuan")}
+        assert client.post(ROOT + "/preview", json=inputs).json() == fake_review()
+        assert client.get(ROOT).json() == []
+        setup[0] = None
+        assert client.post(ROOT + "/preview", json=inputs).status_code == 404
+
+
 def test_forecast_saved_isolated_restored_and_duplicate_is_idempotent(setup):
     with TestClient(api.app) as client, TestClient(api.app) as other:
         created = client.post(ROOT, json=PLAN)

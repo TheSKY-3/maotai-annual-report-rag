@@ -34,11 +34,12 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from src import (
-    cash_flow_followups, cite_locate, cost, forecast_reviews, interim_reports, peer_cash_flow, peer_compare,
+    cash_flow_followups, cite_locate, cost, forecast_evidence, forecast_reviews, interim_reports, peer_cash_flow, peer_compare,
     report_investigation, review_advice, scenario_advice, scenario_analysis, usage,
 )
 from src.config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, GEN_MODEL,
                         MIMO_BASE_URL, MIMO_MODEL, OLLAMA_BASE_URL, PROJECT, YEARS)
+from src.forecast_evidence import ForecastAmount, ForecastCompany, ForecastMetric, ForecastReviewResult, ForecastYear
 from src.pipeline import get_search, index_status
 from src.ask import answer_auto, answer_auto_stream
 from src.followups import gen_followups
@@ -669,14 +670,24 @@ def save_cash_flow_decision(item_id: str, req: FollowupDecisionRequest,
         raise HTTPException(409, str(error)) from error
 
 
-ForecastAmount = Annotated[str, Field(pattern=r"^-?[0-9]{1,18}(?:\.[0-9]{1,2})?$")]
-
-
-class ForecastRequest(BaseModel):
-    company_code: Literal["600519", "000858"]
-    year: Literal[2025, 2026]
-    metric: Literal["revenue", "net_profit"]
+class ForecastPreviewRequest(BaseModel):
+    company_code: ForecastCompany
+    year: ForecastYear
+    metric: ForecastMetric
     target_yuan: ForecastAmount
+
+
+@app.post("/reports/forecasts/preview", response_model_exclude_unset=True)
+def preview_forecast(req: ForecastPreviewRequest, _=Depends(_guard)) -> ForecastReviewResult:
+    try:
+        return forecast_evidence.preview(req.company_code, req.year, req.metric, req.target_yuan)
+    except forecast_evidence.MissingQuarterlyReport as error:
+        raise HTTPException(404, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+class ForecastRequest(ForecastPreviewRequest):
     source: str = Field(max_length=500, pattern=r"\S")
     forecast_date: date
     assumptions: str = Field(default="", max_length=1000)

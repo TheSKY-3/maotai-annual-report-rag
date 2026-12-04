@@ -4,11 +4,50 @@ from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
 import re
+from typing import Annotated, Literal
 
+from pydantic import BaseModel, Field
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from src import interim_reports, peer_reports
+
+
+ForecastCompany = Literal["600519", "000858"]
+ForecastYear = Literal[2025, 2026]
+ForecastMetric = Literal["revenue", "net_profit"]
+ForecastAmount = Annotated[str, Field(pattern=r"^-?[0-9]{1,18}(?:\.[0-9]{1,2})?$")]
+
+
+class ReportSource(BaseModel):
+    page: int
+    report_url: str
+    public_source_url: str
+
+
+class ReportRevision(ReportSource):
+    text: str
+
+
+class ForecastReviewResult(BaseModel):
+    report_id: str
+    actual_yuan: str
+    prior_ytd_yuan: str
+    prior_annual_yuan: str
+    prior_q4_yuan: str
+    required_q4_yuan: str
+    required_q4_yoy_pct: str | None
+    flat_annual_yuan: str
+    flat_gap_yuan: str
+    latest_source: ReportSource
+    annual_source: ReportSource
+    annual_revision: ReportRevision | None = None
+    suggestion: str
+    next_step: str
+
+
+class MissingQuarterlyReport(ValueError):
+    pass
 
 
 _AMOUNT = r"([-−]?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})"
@@ -214,3 +253,13 @@ def review(company_code: str, year: int, metric: str, target_yuan: str) -> dict 
     if revision is not None:
         result["annual_revision"] = dict(revision)
     return result
+
+
+def preview(company_code: ForecastCompany, year: ForecastYear, metric: ForecastMetric,
+            target_yuan: ForecastAmount) -> ForecastReviewResult:
+    if metric == "revenue" and target_yuan.startswith("-"):
+        raise ValueError("营业收入预测金额不能为负。")
+    result = review(company_code, year, metric, target_yuan)
+    if result is None:
+        raise MissingQuarterlyReport("请在财报工具中补充这家公司对应年份的三季报。")
+    return ForecastReviewResult.model_validate(result)
