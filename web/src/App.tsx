@@ -9,6 +9,7 @@ import AnswerText from './components/AnswerText'
 import CompareView from './components/CompareView'
 import ExcelCopy from './components/ExcelCopy'
 import InterimReports from './components/InterimReports'
+import ForecastReviews from './components/ForecastReviews'
 import Sidebar, { type Backend, type Mode } from './components/Sidebar'
 import SourceCard from './components/SourceCard'
 
@@ -212,6 +213,11 @@ export default function App() {
             <header className="page-head interim-page-head">
               <h1>财报对比</h1>
             </header>
+          ) : mode === 'forecast' ? (
+            <header className="page-head interim-page-head">
+              <h1>盈利预测复核</h1>
+              <p className="tagline">保存新财报披露前的全年预测，测算四季度达标压力并记录研究决定。</p>
+            </header>
           ) : (
             <header className="page-head">
               <p className="eyebrow">{mode === 'chat' ? '对话问答' : '双年对比'}</p>
@@ -224,6 +230,8 @@ export default function App() {
             <InterimReports onAsk={continueFromReport}
               modelSettings={{ backend, api_key: backend === 'cloud' ? apiKey.trim() || undefined : undefined }} />
           </div>
+
+          {mode === 'forecast' && <ForecastReviews />}
 
           {mode === 'chat' && (
             <main className={`thread${msgs.length === 0 ? ' empty' : ''}`}>

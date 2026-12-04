@@ -24,8 +24,8 @@ import os
 import time
 import uuid
 from dataclasses import asdict
-from datetime import datetime, timezone
-from typing import Literal
+from datetime import date, datetime, timezone
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -35,7 +35,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from src import (
-    cash_flow_followups, cite_locate, cost, interim_reports, peer_cash_flow, peer_compare,
+    cash_flow_followups, cite_locate, cost, forecast_reviews, interim_reports, peer_cash_flow, peer_compare,
     report_investigation, review_advice, usage,
 )
 from src.config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, GEN_MODEL,
@@ -306,6 +306,7 @@ def _guard(request: Request) -> None:
 # P1 会话持久化：单用户/同浏览器/匿名会话号 cookie；存储接口化，P3 换 Redis。
 SESSION_COOKIE = "maotai_session"
 FOLLOWUP_SESSION_COOKIE = "maotai_followup_session"
+FORECAST_SESSION_COOKIE = "maotai_forecast_session"
 _SESSION_MAX_AGE = 31536000  # 1 年
 _STORE_PATH = PROJECT / "data" / "conversations.db"
 _store = None
@@ -334,6 +335,10 @@ def get_session(request: Request, response: Response) -> str:
 
 def get_followup_session(request: Request, response: Response) -> str:
     return _read_or_create_session(request, response, FOLLOWUP_SESSION_COOKIE, "/reports/followups")
+
+
+def get_forecast_session(request: Request, response: Response) -> str:
+    return _read_or_create_session(request, response, FORECAST_SESSION_COOKIE, "/reports/forecasts")
 
 
 def _owned(conversation_id: str, sid: str) -> None:
@@ -639,6 +644,53 @@ def save_cash_flow_decision(item_id: str, req: FollowupDecisionRequest,
         raise HTTPException(404, str(error)) from error
     except cash_flow_followups.EvidenceChanged as error:
         raise HTTPException(409, str(error)) from error
+
+
+ForecastAmount = Annotated[str, Field(pattern=r"^-?[0-9]{1,18}(?:\.[0-9]{1,2})?$")]
+
+
+class ForecastRequest(BaseModel):
+    company_code: Literal["600519", "000858"]
+    year: Literal[2025, 2026]
+    metric: Literal["revenue", "net_profit"]
+    target_yuan: ForecastAmount
+    source: str = Field(max_length=500, pattern=r"\S")
+    forecast_date: date
+    assumptions: str = Field(default="", max_length=1000)
+
+
+class ForecastDecisionRequest(BaseModel):
+    report_id: str = Field(min_length=1, max_length=120)
+    action: Literal["maintain", "revise", "investigate"]
+    revised_yuan: ForecastAmount | None = None
+    reason: str = Field(max_length=500, pattern=r"\S")
+
+
+@app.get("/reports/forecasts")
+def list_forecasts(request: Request, _=Depends(_guard)):
+    sid = request.cookies.get(FORECAST_SESSION_COOKIE)
+    return forecast_reviews.list_items(sid) if sid else []
+
+
+@app.post("/reports/forecasts", status_code=201)
+def add_forecast(req: ForecastRequest, sid: str = Depends(get_forecast_session), _=Depends(_guard)):
+    try:
+        return forecast_reviews.create_item(sid, **req.model_dump())
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+@app.post("/reports/forecasts/{item_id}/decision")
+def save_forecast_decision(item_id: str, req: ForecastDecisionRequest,
+                           sid: str = Depends(get_forecast_session), _=Depends(_guard)):
+    try:
+        return forecast_reviews.record_decision(sid, item_id, **req.model_dump())
+    except forecast_reviews.NotFound as error:
+        raise HTTPException(404, str(error)) from error
+    except forecast_reviews.EvidenceChanged as error:
+        raise HTTPException(409, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 
 
 @app.post("/ask", response_model=AskResponse)

@@ -425,12 +425,100 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .followup-history { font-size: 13px; overflow-wrap: anywhere; }
 .followup-history summary { cursor: pointer; color: var(--accent); }
 .followup-history ul { padding-inline-start: 20px; }
+
+/* ---- 盈利预测复核 ---- */
+.forecast-page { width: 100%; max-width: 1060px; margin: 0 auto; color: var(--text); }
+.forecast-entry {
+  display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); gap: 14px;
+  align-items: start; margin-bottom: 25px;
+}
+.forecast-panel, .forecast-card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 18px 20px; min-width: 0;
+}
+.forecast-panel h2, .forecast-library h2 { margin: 0; font-size: 17px; font-weight: 700; }
+.forecast-card h3 { margin: 0; font-size: 17px; }
+.forecast-card h4 { margin: 0; font-size: 14px; }
+.forecast-card-heading {
+  display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap;
+  gap: 10px; margin-bottom: 14px;
+}
+.forecast-card-heading > div { min-width: 0; }
+.forecast-form {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  font-size: 13px; align-items: start; margin-top: 14px;
+}
+.forecast-form label { display: grid; gap: 6px; min-width: 0; color: var(--muted); line-height: 1.45; }
+.forecast-form :is(input, select, textarea) {
+  font: inherit; color: var(--text); background: var(--paper);
+  width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 9px 10px;
+}
+.forecast-form :is(input, textarea)::placeholder { color: #71756A; }
+.forecast-form textarea { resize: vertical; }
+.forecast-wide { grid-column: 1 / -1; }
+.forecast-primary {
+  font: inherit; font-weight: 650; color: white; background: var(--accent); border: 1px solid var(--accent);
+  border-radius: 8px; cursor: pointer; padding: 9px 15px;
+}
+.forecast-primary:hover:enabled { background: var(--accent-hover); }
+.forecast-primary:disabled { opacity: .5; cursor: default; }
+.forecast-quarter a { display: inline-block; font-size: 13px; margin-top: 15px; }
+.forecast-note, .forecast-source { margin: 8px 0; color: var(--muted); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.forecast-card { margin-bottom: 14px; }
+.forecast-target { text-align: right; display: grid; gap: 5px; }
+.forecast-target > span { color: var(--muted); font-size: 12px; }
+.forecast-target strong { font-size: 26px; font-variant-numeric: tabular-nums; color: var(--accent); overflow-wrap: anywhere; }
+.forecast-target small { font-size: 13px; font-weight: normal; }
+.forecast-assumptions { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.forecast-input-error { color: var(--red-deep); }
+.forecast-notice, .forecast-status, .forecast-empty {
+  padding: 12px 14px; background: var(--amber-soft); color: var(--amber-deep);
+  border-radius: 8px; font-size: 13px; line-height: 1.6;
+}
+.forecast-status { background: var(--green-soft); color: var(--green-deep); }
+.forecast-empty { background: var(--card); color: var(--muted); border: 1px dashed var(--line); text-align: center; padding: 30px 14px; }
+.forecast-table-wrap { overflow: auto; margin: 12px 0 8px; }
+.forecast-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.forecast-table :is(th, td) { border-bottom: 1px solid var(--line); padding: 9px 11px; text-align: left; }
+.forecast-table thead th { background: var(--wash); font-size: 12px; color: var(--muted); font-weight: 600; }
+.forecast-table tbody th { font-weight: 500; }
+.forecast-table :is(th, td):last-child { text-align: right; white-space: nowrap; }
+.forecast-pressure { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.forecast-pressure th { font-weight: 650 !important; }
+.forecast-evidence { display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px 18px; margin: 14px 0; }
+.forecast-citation { display: inline-flex; gap: 7px; flex-wrap: wrap; font-size: 13px; }
+.forecast-citation a:last-child:not(:first-child) { color: var(--muted); font-size: 12px; }
+.forecast-revision, .forecast-advice {
+  border-left: 3px solid var(--accent); background: var(--accent-soft);
+  font-size: 13px; line-height: 1.6; padding: 12px 14px; margin: 14px 0; overflow-wrap: anywhere;
+}
+.forecast-revision { background: var(--amber-soft); border-color: var(--amber); }
+.forecast-revision p, .forecast-advice p { margin: 5px 0 0; }
+.forecast-decision-heading { border-top: 1px solid var(--line); padding-top: 14px; align-items: center; }
+.forecast-decision-form { margin-top: 8px; }
+.forecast-history { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 15px; }
+.forecast-history ol { list-style: none; padding: 0; margin: 9px 0 0; display: grid; gap: 7px; }
+.forecast-history li { background: var(--wash); border-radius: 7px; margin: 0; padding: 12px; font-size: 13px; overflow-wrap: anywhere; }
+.forecast-history-head { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 5px; }
+.forecast-history time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.forecast-history p { margin: 5px 0; white-space: pre-wrap; }
+.forecast-history summary { cursor: pointer; color: var(--accent); margin-top: 8px; }
+
+@media (max-width: 760px) {
+  .forecast-entry { grid-template-columns: 1fr; }
+  .forecast-card, .forecast-panel { padding: 15px; }
+  .forecast-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) {
+  .forecast-form { grid-template-columns: 1fr; }
+  .forecast-table :is(th, td) { padding: 9px 5px; }
+}
 @media (max-width: 680px) {
   .interim-toolbar-actions { margin-inline-start: 0; }
   .interim-company small { display: none; }
   .interim-comparison :is(th, td) { padding-inline: 7px; }
   .interim-disclosure-grid { grid-template-columns: 1fr; }
-  .section-nav { grid-template-columns: repeat(3, 1fr); }
+  .section-nav { grid-template-columns: repeat(2, 1fr); }
   .section-nav button { text-align: center; white-space: nowrap; padding-inline: 5px; }
 }
 .compare-hint { color: var(--muted); font-size: 13px; margin: 18px 2px; }

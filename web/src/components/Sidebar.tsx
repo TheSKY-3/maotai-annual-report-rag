@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { YEARS, type ConversationSummary, type ReadyInfo } from '../api'
 import ConversationHistory from './ConversationHistory'
 
-export type Mode = 'interim' | 'chat' | 'compare'
+export type Mode = 'interim' | 'forecast' | 'chat' | 'compare'
 export type Backend = 'cloud' | 'ollama'
 
 /** 常驻侧栏：模式/年份/后端/Key/Agent/清空，全部即时生效。 */
@@ -41,11 +41,12 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
 
       <nav className="section-nav" aria-label="功能导航">
         <button aria-pressed={mode === 'interim'} onClick={() => onMode('interim')}>财报对比</button>
+        <button aria-pressed={mode === 'forecast'} onClick={() => onMode('forecast')}>盈利预测复核</button>
         <button aria-pressed={mode === 'chat'} onClick={() => onMode('chat')}>对话问答</button>
         <button aria-pressed={mode === 'compare'} onClick={() => onMode('compare')}>双年对比</button>
       </nav>
 
-      {mode !== 'interim' && conversations && (
+      {mode !== 'interim' && mode !== 'forecast' && conversations && (
         <ConversationHistory
           conversations={conversations} activeId={activeId ?? null} busy={busy}
           onNew={onNewChat ?? (() => {})} onSwitch={onSwitchChat ?? (() => {})}
@@ -65,11 +66,11 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
         </label>
       )}
 
-      {mode === 'interim'
+      {mode !== 'forecast' && (mode === 'interim'
         ? <button type="button" className="side-model-toggle" aria-expanded={showModels}
             aria-controls="side-model-settings" onClick={() => setShowModels(open => !open)}>生成模型</button>
-        : <p className="side-label">生成模型</p>}
-      <div id="side-model-settings" className="side-model-settings" hidden={mode === 'interim' && !showModels}>
+        : <p className="side-label">生成模型</p>)}
+      <div id="side-model-settings" className="side-model-settings" hidden={mode === 'forecast' || (mode === 'interim' && !showModels)}>
         <div className="seg">
           <button aria-pressed={backend === 'cloud'} onClick={() => onBackend('cloud')}>云端 DeepSeek</button>
           <button aria-pressed={backend === 'ollama'} onClick={() => onBackend('ollama')}>本地 Ollama</button>
@@ -94,7 +95,7 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
         )}
         {mode === 'interim' && <p className="side-caption">用于生成复核建议和一页报告。</p>}
       </div>
-      {mode !== 'interim' && <>
+      {mode !== 'interim' && mode !== 'forecast' && <>
       <label className="side-check">
         <input
           type="checkbox"

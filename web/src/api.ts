@@ -378,6 +378,81 @@ export function generateCashFlowAdvice(itemId: string, reportId: string, setting
   })
 }
 
+export type ForecastMetric = 'revenue' | 'net_profit'
+export type ForecastAction = 'maintain' | 'revise' | 'investigate'
+
+export interface ForecastInput {
+  company_code: '600519' | '000858'
+  year: 2025 | 2026
+  metric: ForecastMetric
+  target_yuan: string
+  source: string
+  forecast_date: string
+  assumptions: string
+}
+
+export interface ForecastReview {
+  report_id: string
+  actual_yuan: string
+  prior_ytd_yuan: string
+  prior_annual_yuan: string
+  prior_q4_yuan: string
+  required_q4_yuan: string
+  required_q4_yoy_pct: string | null
+  flat_annual_yuan: string
+  flat_gap_yuan: string
+  latest_source: FollowupCitation
+  annual_source: FollowupCitation
+  annual_revision?: FollowupCitation & { text: string }
+  suggestion: string
+  next_step: string
+}
+
+export interface ForecastDecisionInput {
+  report_id: string
+  action: ForecastAction
+  revised_yuan: string | null
+  reason: string
+}
+
+export interface ForecastDecision extends ForecastDecisionInput {
+  saved_at: string
+  review: ForecastReview
+}
+
+export interface ForecastItem extends ForecastInput {
+  id: string
+  company_name: string
+  review: ForecastReview | null
+  evidence_error: string | null
+  decisions: ForecastDecision[]
+}
+
+async function forecastRequest<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch('/reports/forecasts' + path, options)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new Error(typeof body?.detail === 'string' ? body.detail : '暂时无法更新盈利预测，请重试。')
+  }
+  return response.json()
+}
+
+export async function listForecasts(signal?: AbortSignal): Promise<ForecastItem[]> {
+  const items = await forecastRequest<ForecastItem[]>('', { signal })
+  if (!Array.isArray(items)) throw new Error('盈利预测列表格式不正确。')
+  return items
+}
+
+export function createForecast(data: ForecastInput): Promise<ForecastItem> {
+  return forecastRequest('', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(data) })
+}
+
+export function saveForecastDecision(id: string, data: ForecastDecisionInput): Promise<ForecastItem> {
+  return forecastRequest('/' + encodeURIComponent(id) + '/decision', {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(data),
+  })
+}
+
 /** P1 会话持久化客户端；cookie 同源自动带，失败由调用方兜底。 */
 export async function listConversations(): Promise<ConversationSummary[]> {
   const r = await fetch('/conversations')
