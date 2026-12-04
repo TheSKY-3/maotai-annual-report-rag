@@ -23,7 +23,7 @@ from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageFuncti
 
 from src import claims as structured_claims
 from src import interim_reports, metric_tools, numeric, peer_cash_flow, peer_compare, report_investigation, report_scope, usage
-from src.config import GEN_MODEL, OLLAMA_BASE_URL, RETRY_TOP_K, TOP_K, YEARS
+from src.config import GEN_MODEL, OLLAMA_BASE_URL, RETRY_TOP_K, TOP_K, YEARS, mimo_request_options
 from src.hybrid import detect_years
 from src.pipeline import get_page_reader, get_search
 from src.peer_reports import (COMPANY_NAMES, MOUTAI_CODE, WULIANGYE_CODE, WULIANGYE_YEARS,
@@ -130,7 +130,7 @@ def rewrite_followup(client: OpenAI, model: str, history: list[dict],
     try:
         resp = client.chat.completions.create(
             model=model, messages=messages,
-            temperature=0.0, max_tokens=900)
+            temperature=0.0, max_tokens=900, **mimo_request_options(model))
         usage.record(resp)
         out = (resp.choices[0].message.content or "").strip()
         if not out:
@@ -138,7 +138,7 @@ def rewrite_followup(client: OpenAI, model: str, history: list[dict],
             # 翻倍配额重试一次（E5 语境句生成时已验证该现象）
             resp = client.chat.completions.create(
                 model=model, messages=messages,
-                temperature=0.0, max_tokens=1800)
+                temperature=0.0, max_tokens=1800, **mimo_request_options(model))
             usage.record(resp)
             out = (resp.choices[0].message.content or "").strip()
     except Exception:  # noqa: BLE001
@@ -183,6 +183,7 @@ def _complete(client: OpenAI, model: str, prompt: str) -> str:
         model=model,
         messages=[{"role": "user", "content": prompt}],
         temperature=0.1,
+        **mimo_request_options(model),
     )
     usage.record(resp)
     return resp.choices[0].message.content or ""
@@ -981,7 +982,8 @@ def answer_auto_stream(client: OpenAI, search_fn, question: str, model: str,
         kwargs = dict(model=model,
                       messages=[{"role": "user", "content": prompt}],
                       temperature=0.1, stream=True,
-                      stream_options={"include_usage": True})
+                      stream_options={"include_usage": True},
+                      **mimo_request_options(model))
         if max_tokens:
             kwargs["max_tokens"] = max_tokens
         try:

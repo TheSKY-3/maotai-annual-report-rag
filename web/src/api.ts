@@ -26,7 +26,7 @@ export interface AskMeta {
   route: string
   model: string
   latency_ms?: number
-  cost_cny?: number
+  cost_cny?: number | null
   steps?: Step[]
   followups?: string[]
   comparison?: PeerComparison | null
@@ -59,12 +59,14 @@ export function parseSSE(buffer: string): { events: StreamEvent[]; rest: string 
   return { events, rest }
 }
 
+export type ModelBackend = 'cloud' | 'ollama' | 'mimo'
+
 export interface AskOpts {
   year?: number
   api_key?: string
   agent?: boolean
   history?: { role: string; content: string }[]
-  backend?: 'cloud' | 'ollama'
+  backend?: ModelBackend
   conversation_id?: string
 }
 
@@ -201,6 +203,7 @@ export interface ReadyInfo {
   model: string
   backend: string
   api_key_configured: boolean
+  mimo_api_key_configured?: boolean
 }
 
 /** 就绪探活：失败返回 null，不阻塞界面。 */
@@ -484,4 +487,95 @@ export async function renameConversation(id: string, title: string): Promise<voi
     method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ title }),
   })
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
+}
+export type ScenarioName = 'bear' | 'base' | 'bull'
+export interface ScenarioEvidence extends FollowupCitation {
+  id: string
+  label: string
+  quote?: string
+}
+export interface ScenarioBaseline {
+  company_code: ForecastInput['company_code']
+  company_name: string
+  year: ForecastInput['year']
+  report_id: string
+  actual_revenue_yuan: string
+  actual_profit_yuan: string
+  prior_q4_revenue_yuan: string
+  prior_q4_profit_yuan: string
+  prior_q4_margin_pct: string | null
+  shares: string | null
+  sources: ScenarioEvidence[]
+  annual_revision?: FollowupCitation & { text: string }
+}
+export interface ScenarioAssumption {
+  name: ScenarioName
+  volume_pct: string
+  price_pct: string
+  margin_pct: string
+  pe: string
+  rationale: string
+}
+export interface ScenarioInputs {
+  company_code: ForecastInput['company_code']
+  year: ForecastInput['year']
+  report_id: string
+  shares: string
+  share_source: string
+  market_price: string | null
+  market_date: string | null
+  market_source: string | null
+  target_profit_yuan: string | null
+  target_revenue_yuan: string | null
+  forecast_source: string | null
+  scenarios: ScenarioAssumption[]
+}
+export interface ScenarioRow {
+  name: ScenarioName
+  q4_revenue_yuan: string
+  q4_profit_yuan: string
+  annual_revenue_yuan: string
+  annual_profit_yuan: string
+  eps_yuan: string
+  valuation_yuan: string | null
+  upside_pct: string | null
+  profit_gap_yuan: string | null
+  revenue_gap_yuan: string | null
+}
+export interface ScenarioResult {
+  baseline: ScenarioBaseline
+  inputs: ScenarioInputs
+  rows: ScenarioRow[]
+  notes: string[]
+  range: { low_yuan: string | null; high_yuan: string | null }
+}
+export interface ScenarioAdvice {
+  analysis: {
+    summary: string
+    assumption_checks: { claim: string; evidence_ids: string[] }[]
+    risks: string[]
+    next_steps: string[]
+  }
+  evidence: (ScenarioEvidence & { quote: string })[]
+}
+
+async function scenarioRequest<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch('/reports/scenarios' + path, options)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    const detail = body?.detail
+    const message = typeof detail === 'string' ? detail : Array.isArray(detail)
+      ? detail.map((issue: { msg?: string }) => issue.msg || '').filter(Boolean).join('；') : ''
+    throw new Error(message || '情景测算暂不可用，请重试。')
+  }
+  return response.json()
+}
+export function fetchScenarioBaseline(company: ForecastInput['company_code'], year: ForecastInput['year'], signal?: AbortSignal) {
+  return scenarioRequest<ScenarioBaseline>(`/baseline?company_code=${company}&year=${year}`, { signal })
+}
+export function calculateScenario(inputs: ScenarioInputs) {
+  return scenarioRequest<ScenarioResult>('/calculate', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(inputs) })
+}
+export function generateScenarioAdvice(inputs: ScenarioInputs, settings: ReviewModelSettings) {
+  return scenarioRequest<ScenarioAdvice>('/advice', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ ...inputs, ...settings }) })
 }

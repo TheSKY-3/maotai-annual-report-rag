@@ -12,7 +12,7 @@ interface Result {
 
 /** 双年对比：同一问题在两份年报内并排回答（与 Streamlit 对比模式同摆法）。 */
 export default function CompareView({ backend, apiKey, forceAgent }: {
-  backend: 'cloud' | 'ollama'
+  backend: NonNullable<AskOpts['backend']>
   apiKey: string
   forceAgent: boolean
 }) {

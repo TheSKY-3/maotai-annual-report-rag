@@ -34,6 +34,13 @@ GEN_MODEL = "qwen3:4b"  # 以实际部署的模型为准
 # 云端 DeepSeek（可选）：界面侧边栏粘贴自己的 Key 即用，或设环境变量
 DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
 DEEPSEEK_MODEL = "deepseek-flash"
+MIMO_BASE_URL = "https://api.xiaomimimo.com/v1"
+MIMO_MODEL = "mimo-v2.6-flash"
+
+
+def mimo_request_options(model: str) -> dict:
+    # Keep the token budget available for the answer and its citations.
+    return {"extra_body": {"thinking": {"type": "disabled"}}} if model == MIMO_MODEL else {}
 
 COLLECTION = "moutai"
 TOP_K = 5

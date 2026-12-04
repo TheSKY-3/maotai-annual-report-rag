@@ -8,17 +8,17 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![Runs](https://img.shields.io/badge/Runs-100%25_Local-success)
+![Retrieval](https://img.shields.io/badge/Retrieval-Local-success)
 ![Embedding](https://img.shields.io/badge/Embedding-BGE--small--zh--v1.5-orange)
-![LLM](https://img.shields.io/badge/LLM-Qwen3--4B_%7C_DeepSeek-orange)
+![LLM](https://img.shields.io/badge/LLM-MiMo_Flash_%7C_DeepSeek_%7C_Qwen3-orange)
 ![UI](https://img.shields.io/badge/UI-React_%2B_Vite_%7C_Streamlit-61DAFB?logo=react&logoColor=black)
 ![Docker](https://img.shields.io/badge/Docker-compose_up_--build-2496ED?logo=docker&logoColor=white)
 ![API](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
 ![eval-gate](https://github.com/TheSKY-3/maotai-annual-report-rag/actions/workflows/eval-gate.yml/badge.svg)
 
-<img src="docs/screenshots/chat_citations.png" width="720" alt="问答界面"/>
+<img src="docs/screenshots/mimo_flash_annual_agent.png" width="800" alt="小米 MiMo Flash 查找贵州茅台年报第 6 页并展示答案和出处"/>
 
-*年报问答界面*
+*小米 MiMo Flash 实测，按页查年报并展示工具调用和财报出处*
 
 </div>
 
@@ -31,10 +31,12 @@
 - [中报现金流对比](#中报现金流对比)
 - [跟踪与复核](#跟踪与复核)
 - [盈利预测复核](#盈利预测复核)
+- [情景分析与估值](#情景分析与估值)
 - [功能一览](#功能一览)
 - [系统架构](#系统架构)
 - [快速开始：Docker / 源码 / API](#快速开始)
 - [用 API 试跑中报对比](#用-api-试跑中报对比)
+- [小米 MiMo Flash 实测](#小米-mimo-flash-实测)
 - [效果如何：可复现评测](#效果如何可复现评测)
 - [仓库结构](#仓库结构)
 - [技术报告](#技术报告)
@@ -70,11 +72,15 @@ React 首页支持导入贵州茅台和五粮液的中报，对比合并经营�
 
 1. 查出中报对比后，在「跟踪与复核」选择公司和指标，写下要验证的问题并保存。例如，选择五粮液的「销售收款」，保存「回款有没有改善」。
 2. 粘贴同年三季报完整版的巨潮资讯 PDF 直链。页面自动匹配公司和年份，展示上半年和前三季度各自的累计同比，并附各自报表页。能核对到经营现金流净额的公司说明时，也会展示原文。 [贵州茅台 2026 年三季报](https://static.cninfo.com.cn/finalpage/2026-10-31/1225649896.PDF) · [五粮液 2026 年三季报](https://static.cninfo.com.cn/finalpage/2026-10-28/1225630063.PDF)
-3. 可展开侧栏的「生成模型」，选择云端 DeepSeek 或本地 Ollama，再点「生成复核建议」。草稿列出建议、依据、下一步查什么和何时值得重审，引用可以打开原文。点击「带入决定表单」后，可以修改并保存。
+3. 可展开侧栏的「生成模型」，选择小米 MiMo Flash、云端 DeepSeek 或本地 Ollama，再点「生成复核建议」。草稿列出建议、依据、下一步查什么和何时值得重审，引用可以打开原文。点击「带入决定表单」后，可以修改并保存。
 4. 复制待复核摘要给负责人。根据反馈记录「重审预测」「继续跟踪」或「结束跟踪」，再复制带决定的摘要到周报。
 5. 点「生成一页报告」可以预览、编辑并下载 HTML。已有建议草稿时直接复用，已保存的决定会作为报告结论。下载后可用浏览器打开和转发，表内链接指向公开财报原页。
 
-首版覆盖贵州茅台和五粮液同年中报到三季报，支持销售收款和经营现金流净额。生成草稿可使用 DeepSeek Key 或本地 Ollama。取数、计算、复制摘要和手动记录决定可直接使用。跟踪事项和决定保存在本机 SQLite，通过同一浏览器会话恢复。
+首版覆盖贵州茅台和五粮液同年中报到三季报，支持销售收款和经营现金流净额。生成草稿可使用 MiMo、DeepSeek 或本地 Ollama。取数、计算、复制摘要和手动记录决定可直接使用。跟踪事项和决定保存在本机 SQLite，通过同一浏览器会话恢复。
+
+五粮液 2026 年实测中，上半年销售收款同比下降 63.31%，前三季度累计同比下降 57.33%，以累计额相减推算的第三季度单季同比增长 0.91%。MiMo 给出「继续跟踪」草稿，提示研究员在年报发布后验证单季改善是否延续。负责人可以查看公开报表，再决定是否重审现金流预测。 [网页复核截图](docs/screenshots/mimo_flash_cash_flow_review.png) · [中报第 41 页](https://static.cninfo.com.cn/finalpage/2026-08-29/1225531252.PDF#page=41) · [三季报第 9 页](https://static.cninfo.com.cn/finalpage/2026-10-28/1225630063.PDF#page=9)
+
+![五粮液销售收款复核的一页 HTML 报告，含期间对照、公开原文和核查方案](docs/screenshots/mimo_flash_html_report.png)
 
 ## 盈利预测复核
 
@@ -88,6 +94,18 @@ React 首页支持导入贵州茅台和五粮液的中报，对比合并经营�
 例：东吴证券在五粮液 2026 年中报点评里预测全年归母净利润 151.04 亿元。三季报实际完成 97.11 亿元，达标要求四季度达到 53.93 亿元，比上年四季度增长 117.50%。在四季度同比持平情景中，全年归母净利润约 121.90 亿元，比原预测少 29.14 亿元。后来同一机构下调全年归母净利润预测至 124.75 亿元。该历史案例可用来试验复核流程，最终全年实际业绩尚未披露，建议的参考情景也会随用户输入变化。[旧预测](https://pdf.dfcfw.com/pdf/H3_AP202608301828740969_1.pdf#page=1) · [三季报](https://static.cninfo.com.cn/finalpage/2026-10-28/1225630063.PDF#page=8) · [新预测](https://pdf.dfcfw.com/pdf/H3_AP202610281831091421_1.pdf#page=1) · [完整案例核对](docs/同业对比开发记录.md#第二十步-用真实研报验证预测复核的价值)
 
 复核计算和核查建议根据已确认的财报金额生成，在本机运行，无需大模型 API。用户输入的预测和负责人决定保存在本机 SQLite。可用于研究团队更新自己的盈利预测，真实试用的工时与决策效果仍待测量。
+
+## 情景分析与估值
+
+从左侧打开「情景与估值」，也可以在盈利预测复核卡片进入并带入原预测。选择公司和年份，系统读取三季报累计营收、归母净利润及上年四季度实际，核对财报披露的总股数。研究员可编辑悲观、基准、乐观三种情景的销量同比、价格同比、四季度归母净利率、市盈率和假设依据，并输入带日期及来源的市场参考价。
+
+系统按固定业务结构测算四季度量价变化，将估算的四季度营收及归母净利润与前三季度实际相加，再用总股数计算情景每股收益。以研究员设定的市盈率计算每股估值，比较各情景与原预测的差额、估值区间及相对参考价的变化。全年亏损或利润为零的情景不适用市盈率估值。
+
+计算使用 Decimal，无需模型 API。可选的证据分析通过本地或云端模型选择需要核查的主题，检索已导入三季报与往年年报的相关段落，再给出假设核查、风险与后续研究问题，附原文出处。结果可复制或下载为独立 HTML 报告。
+
+当前覆盖贵州茅台和五粮液 2025、2026 年三季报和相应上一年年报。销量、价格、利润率、市盈率以及参考价由研究员提供，页面预填的是可编辑的示例假设。该结果用于讨论估值对经营假设的敏感程度和核查重点。
+
+五粮液 2026 年演示使用东吴证券原归母净利润预测及网页示例假设，测得每股估值区间为 42.43–80.94 元，三种情景的全年利润均低于原预测。MiMo 根据财报证据提示优先核查四季度动销、价格和利润率。测算和证据分析可一起下载为带原文链接的 HTML。 [情景测算与证据分析截图](docs/screenshots/mimo_flash_scenario_evidence.png) · [原预测](https://pdf.dfcfw.com/pdf/H3_AP202608301828740969_1.pdf#page=1) · [三季报](https://static.cninfo.com.cn/finalpage/2026-10-28/1225630063.PDF)
 
 ## 功能一览
 
@@ -144,7 +162,7 @@ React 首页支持导入贵州茅台和五粮液的中报，对比合并经营�
 
 ### 🔑 自带 Key 即用，也能完全离线
 
-在「对话问答」的侧边栏选择生成模型。选择云端 DeepSeek 时，FastAPI 使用填写的 **DeepSeek API Key** 调用 DeepSeek。选择本地 Ollama 时，先在本机安装并启动 Ollama，再用 `ollama pull qwen3:4b` 下载默认模型。年报 RAG 还使用本地嵌入模型检索资料。
+在「对话问答」的侧边栏选择生成模型。小米 MiMo Flash 使用服务端配置的 `MIMO_API_KEY`，云端 DeepSeek 可使用网页填写的 Key。选择本地 Ollama 时，先安装并启动 Ollama，再用 `ollama pull qwen3:4b` 下载默认模型。三种模式都使用本地年报索引检索资料。
 
 <div align="center">
 <img src="docs/screenshots/settings_key.png" width="300" alt="侧边栏模型设置"/>
@@ -320,6 +338,8 @@ $result.comparison.rows | Select-Object company_name, yoy_pct
 
 使用本地 Ollama 时，安装好模型并启动服务。使用 DeepSeek 时，在启动 FastAPI 的终端设置 `DEEPSEEK_API_KEY`，或在单次请求中传 `api_key`。
 
+使用小米 MiMo 时，在服务端设置 `MIMO_API_KEY`，或将密钥单独保存到 Git 忽略的本机文件 `data/db/mimo_api.key`。网页可以切换到「小米 MiMo Flash」，API 请求可显式传 `"backend": "mimo"`。选择后使用 `mimo-v2.6-flash`，覆盖年报问答、Agent 工具调用、现金流复核建议和情景证据分析。情景测算、财报取数和出处核对仍使用本地程序。[小米 MiMo 开放平台](https://mimo.mi.com/)
+
 ```bash
 # 单轮问答
 curl -X POST localhost:8000/ask -H "Content-Type: application/json" \
@@ -403,9 +423,47 @@ curl -N -X POST localhost:8000/ask/stream -H "Content-Type: application/json" \
 并从项目 `.env` 兜底读取 DeepSeek Key（MCP 客户端拉起子进程时默认过滤
 密钥类环境变量，值不打印、不入日志）。
 
+## 小米 MiMo Flash 实测
+
+2026 年 12 月 4 日，用真实小米 API 和当前检索链路复跑 50 道历史调参题与 150 道冻结留出题。模型为 `mimo-v2.6-flash`，本轮问答共 200 题，API 请求均完成。 [冻结题集清单](data/gold/holdout_manifest.json)
+
+| 指标 | 50 题调参集 | 150 题留出集 |
+| --- | ---: | ---: |
+| 检索前 5 个片段找到至少一个标准出处页（有答案题） | 40/45（88.9%） | **114/135（84.4%）** |
+| 检索前 5 个片段覆盖全部标准出处页（有答案题） | 31/45（68.9%） | 99/135（73.3%） |
+| 回答匹配全部标准数字（有答案题） | 35/45（77.8%） | **129/135（95.6%）** |
+| 回答引用至少一个标准出处页（有答案题） | 43/45（95.6%） | **117/135（86.7%）** |
+| 标准数字与出处页同时命中（有答案题） | 35/45（77.8%） | 116/135（85.9%） |
+| 按当前资料范围正确拒答 | 4/4（100%） | **11/14（78.6%）** |
+
+数字匹配使用仓库的自动评分，先从标准答案去掉出处引文，再检查关键数字是否全在回答中出现。该指标按题统计，完整语义和逐条引用仍需人工核对。按历史全题口径，检索命中率分别为 43/50（86.0%）和 116/150（77.3%）。 [答案评分脚本](scripts/evaluate_answers.py) · [去除出处的评分方法](scripts/rescore_holdout_answers.py) · [检索评分](src/evalcore.py)
+
+两套题各有一道旧拒答题，问的是后来入库的五粮液 2024 年营收或利润。保持题集原样，按现有资料范围汇报时剔除这两道。原始拒答分分别为 4/5 和 11/15。留出集有 3 道真实误答，问泸州老窖、山西汾酒或洋河股份时，系统误用了茅台年报数字。另有缺年份的题取了其他年份，且有一道题把工具调用文本当成答案返回。 [五粮液营收原文 P7](https://pdf.dfcfw.com/pdf/H2_AN202504251662335463_1.pdf#page=7) · [利润原文 P62](https://pdf.dfcfw.com/pdf/H2_AN202504251662335463_1.pdf#page=62) · [开发记录](docs/同业对比开发记录.md#第二十四步-复测-mimo-flash-和-rag-准确率)
+
+逐题明细 [50 题检索](results/mimo_v26_flash_20261204_standard_retrieval.json) · [50 题问答](results/mimo_v26_flash_20261204_answers.json) · [150 题检索](results/mimo_v26_flash_20261204_holdout_retrieval.json) · [150 题问答](results/mimo_v26_flash_20261204_holdout_answers.json)
+
+<details>
+<summary>用 PowerShell 复跑答案评测</summary>
+
+```powershell
+$env:RAG_BASE_URL = 'https://api.xiaomimimo.com/v1'
+$env:RAG_MODEL = 'mimo-v2.6-flash'
+$env:RAG_API_KEY = $env:MIMO_API_KEY
+if (-not $env:RAG_API_KEY) {
+    $env:RAG_API_KEY = (Get-Content -Raw data/db/mimo_api.key).Trim()
+}
+.\.venv\Scripts\python.exe -X utf8 scripts/evaluate_answers.py --router --name mimo_flash_rerun
+.\.venv\Scripts\python.exe -X utf8 scripts/evaluate_answers.py --router --name mimo_flash_rerun_holdout --gold data/gold/holdout.jsonl
+Remove-Item Env:RAG_API_KEY, Env:RAG_MODEL, Env:RAG_BASE_URL
+```
+
+两次运行都会在 `results/` 保存逐题答案。表中的数字匹配使用 `scripts/rescore_holdout_answers.py` 中的 `clean_numbers` 口径。
+
+</details>
+
 ## 效果如何：可复现评测
 
-**先给可外推的诚实数字（150 题冻结留出集，从未参与调参）**：检索出处页命中
+**此前的 DeepSeek 与检索实验（150 题冻结留出集，从未参与调参）。** 检索出处页命中
 hit@5 **77.3%**、答案层修正口径 **91.9%**、无答案题拒答 **100%**。下文先讲在
 50 题调参集上如何一步步改进（每步有对照实验），最后用留出集验收并披露调参溢价；
 逐题归因见[留出集验证](#留出集验证2026-11-11)。

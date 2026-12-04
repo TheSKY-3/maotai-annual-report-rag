@@ -8,8 +8,7 @@
 
 模型选择（与界面同一套检索管线）:
   1. 请求里带 api_key → 用云端 DeepSeek；
-  2. 否则按环境变量：RAG_BASE_URL（自定义 OpenAI 兼容端点）→
-     DEEPSEEK_API_KEY（云端 DeepSeek）→ 都没有则本机 Ollama。
+  2. 默认顺序为自定义兼容端点、小米 MiMo Flash、DeepSeek、本机 Ollama。
 
 可观测性:
   GET  /ready  索引与模型配置探测（缺文件/退基线时给出原因）
@@ -36,10 +35,10 @@ from pydantic import BaseModel, Field
 
 from src import (
     cash_flow_followups, cite_locate, cost, forecast_reviews, interim_reports, peer_cash_flow, peer_compare,
-    report_investigation, review_advice, usage,
+    report_investigation, review_advice, scenario_advice, scenario_analysis, usage,
 )
 from src.config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, GEN_MODEL,
-                        OLLAMA_BASE_URL, PROJECT, YEARS)
+                        MIMO_BASE_URL, MIMO_MODEL, OLLAMA_BASE_URL, PROJECT, YEARS)
 from src.pipeline import get_search, index_status
 from src.ask import answer_auto, answer_auto_stream
 from src.followups import gen_followups
@@ -59,6 +58,8 @@ app.add_middleware(
 )
 
 _search_fn = None
+_MIMO_KEY_FILE = PROJECT / "data" / "db" / "mimo_api.key"
+ModelBackend = Literal["cloud", "ollama", "mimo"]
 
 _PEER_REPORT_DIR = PROJECT / "data" / "raw_pdfs"
 _PEER_REVENUE = COMPARISON_DATA
@@ -87,11 +88,23 @@ def _get_search():
     return _search_fn
 
 
+def _mimo_key() -> str:
+    configured = os.environ.get("MIMO_API_KEY", "").strip()
+    if configured:
+        return configured
+    try:
+        return _MIMO_KEY_FILE.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return ""
+
+
 def _default_backend() -> tuple[str, str, bool]:
     """返回 (backend, model, key_configured)，不泄露 Key 本身。"""
     if os.environ.get("RAG_BASE_URL"):
         return ("custom", os.environ.get("RAG_MODEL", GEN_MODEL),
                 bool(os.environ.get("RAG_API_KEY")))
+    if _mimo_key():
+        return ("mimo", MIMO_MODEL, True)
     if os.environ.get("DEEPSEEK_API_KEY"):
         return ("cloud", os.environ.get("RAG_MODEL", DEEPSEEK_MODEL), True)
     return ("ollama", os.environ.get("RAG_MODEL", GEN_MODEL), False)
@@ -101,7 +114,9 @@ def _request_usage(bucket: dict | None) -> dict:
     return usage.copy(bucket)
 
 
-def _cost(bucket: dict) -> tuple[float, bool]:
+def _cost(bucket: dict, model: str) -> tuple[float | None, bool | None]:
+    if model == MIMO_MODEL:
+        return None, None
     peak = cost.is_peak()
     return (cost.estimate_cny(bucket["prompt_tokens"],
                               bucket["completion_tokens"], peak=peak),
@@ -115,7 +130,7 @@ def _log_ask(*, request_id: str, status: int | str, started: float,
              question_chars: int = 0) -> None:
     """输出一条 JSON 请求日志；任何分支都只调用一次。"""
     u = _request_usage(bucket)
-    cost_cny, peak = _cost(u)
+    cost_cny, peak = _cost(u, model)
     payload = {
         "event": "ask",
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -167,9 +182,9 @@ class AskRequest(BaseModel):
         default=False,
         description="强制走 Agent 工具循环（默认自动路由：仅跨年对比/"
                     "页码直达题启用）")
-    backend: Literal["cloud", "ollama"] | None = Field(
+    backend: ModelBackend | None = Field(
         default=None,
-        description="显式选择生成后端：cloud=云端 DeepSeek，ollama=本地；"
+        description="显式选择生成后端：mimo=小米 MiMo Flash，cloud=云端 DeepSeek，ollama=本地；"
                     "缺省按环境变量自动决定")
     conversation_id: str | None = Field(
         default=None, description="所属会话 id（带则把本轮问答落库；P1 持久化）")
@@ -250,7 +265,7 @@ class AskResponse(BaseModel):
     request_id: str = Field(default="", description="请求 id，与 JSON 日志对应")
     usage: dict = Field(
         default_factory=dict, description="本次请求 token 用量")
-    cost_cny: float = Field(default=0.0, description="本次请求估算成本（元）")
+    cost_cny: float | None = Field(default=0.0, description="本次请求估算成本（元），未估算时为空")
     latency_ms: int = Field(default=0, description="本次请求耗时（毫秒）")
     followups: list[str] = Field(
         default=[], description="追问建议（拒答或生成失败时为空）")
@@ -258,6 +273,11 @@ class AskResponse(BaseModel):
 
 def _resolve(api_key: str | None, model: str | None,
              backend: str | None = None) -> tuple[OpenAI, str]:
+    if backend == "mimo":
+        key = _mimo_key()
+        if not key:
+            raise HTTPException(422, "请在服务端配置 MIMO_API_KEY 或 data/db/mimo_api.key。")
+        return OpenAI(base_url=MIMO_BASE_URL, api_key=key), MIMO_MODEL
     if backend == "ollama":  # 界面显式选本地：无视云端 Key
         return (OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama"),
                 model or GEN_MODEL)
@@ -274,6 +294,8 @@ def _resolve(api_key: str | None, model: str | None,
         return (OpenAI(base_url=env_base,
                        api_key=os.environ.get("RAG_API_KEY", "ollama")),
                 model or os.environ.get("RAG_MODEL", GEN_MODEL))
+    if key := _mimo_key():
+        return OpenAI(base_url=MIMO_BASE_URL, api_key=key), MIMO_MODEL
     if env_key:
         return (OpenAI(base_url=DEEPSEEK_BASE_URL, api_key=env_key),
                 model or os.environ.get("RAG_MODEL", DEEPSEEK_MODEL))
@@ -426,7 +448,8 @@ def ready() -> JSONResponse:
     info = index_status()
     backend, model, key_configured = _default_backend()
     info.update({"model": model, "backend": backend,
-                 "api_key_configured": key_configured})
+                 "api_key_configured": key_configured,
+                 "mimo_api_key_configured": key_configured if backend == "mimo" else bool(_mimo_key())})
     status_code = 200 if info["status"] in ("ready", "degraded") else 503
     return JSONResponse(info, status_code=status_code)
 
@@ -572,7 +595,7 @@ class FollowupDecisionRequest(BaseModel):
 
 class FollowupAdviceRequest(BaseModel):
     report_id: str = Field(min_length=1, max_length=120)
-    backend: Literal["cloud", "ollama"] | None = None
+    backend: ModelBackend | None = None
     api_key: str | None = Field(default=None, max_length=512, repr=False)
 
 
@@ -693,6 +716,56 @@ def save_forecast_decision(item_id: str, req: ForecastDecisionRequest,
         raise HTTPException(422, str(error)) from error
 
 
+@app.get("/reports/scenarios/baseline")
+def scenario_baseline(company_code: Literal["600519", "000858"], year: int,
+                      _=Depends(_guard)):
+    try:
+        return scenario_analysis.baseline(company_code, year)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+@app.post("/reports/scenarios/calculate")
+def calculate_scenarios(req: scenario_analysis.ScenarioRequest, _=Depends(_guard)):
+    try:
+        return scenario_analysis.calculate(req)
+    except scenario_analysis.EvidenceChanged as error:
+        raise HTTPException(409, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+class ScenarioAdviceRequest(scenario_analysis.ScenarioRequest):
+    backend: ModelBackend | None = None
+    api_key: str | None = Field(default=None, max_length=512, repr=False)
+
+
+@app.post("/reports/scenarios/advice")
+def analyze_scenarios(req: ScenarioAdviceRequest, _=Depends(_guard)):
+    calculation_request = scenario_analysis.ScenarioRequest.model_validate(
+        req.model_dump(mode="json", exclude={"backend", "api_key"}))
+    calculation = calculate_scenarios(calculation_request)
+    key = req.api_key.strip() if req.api_key else None
+    if req.backend == "cloud" and not (key or os.environ.get("DEEPSEEK_API_KEY")):
+        raise HTTPException(422, "请填写 DeepSeek API Key，或选择本地 Ollama。")
+    try:
+        client, model = _resolve(key, None, req.backend)
+        result = scenario_advice.generate(client, model, calculation)
+    except AuthenticationError as error:
+        raise HTTPException(502, "模型服务未通过认证，请检查 API Key。") from error
+    except APIConnectionError as error:
+        raise HTTPException(502, "模型服务暂时连不上，请检查所选服务是否已启动。") from error
+    except (APIError, OSError, ValueError) as error:
+        raise HTTPException(502, "暂时无法生成可核对的情景分析，请稍后重试。") from error
+    try:
+        current = scenario_analysis.baseline(req.company_code, req.year)
+    except ValueError as error:
+        raise HTTPException(409, "财报证据已更新，请重新计算后生成分析。") from error
+    if current != calculation["baseline"]:
+        raise HTTPException(409, "财报证据已更新，请重新计算后生成分析。")
+    return result
+
+
 @app.post("/ask", response_model=AskResponse)
 def ask(req: AskRequest, _=Depends(_guard),
         sid: str = Depends(get_session)) -> AskResponse:
@@ -726,7 +799,7 @@ def ask(req: AskRequest, _=Depends(_guard),
         raise HTTPException(502, f"生成失败：{e}") from e
 
     u = _request_usage(bucket)
-    cost_cny, _ = _cost(u)
+    cost_cny, _ = _cost(u, model)
     data = dict(meta)
     data.update({
         "request_id": request_id,
@@ -807,9 +880,10 @@ def ask_stream(req: AskRequest, request: Request = None,
                                 meta["answer"])
                         meta["followups"] = fus
                         u = _request_usage(bucket)
-                        cost_cny, _ = _cost(u)
+                        cost_cny, _ = _cost(u, model)
                         meta.update({
                             "request_id": request_id,
+                            "model": model,
                             "usage": u,
                             "cost_cny": cost_cny,
                             "latency_ms": int(

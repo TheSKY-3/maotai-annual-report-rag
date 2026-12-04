@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from src import usage
+from src.config import mimo_request_options
 
 FOLLOWUP_PROMPT = """根据刚才的问题和回答，提出3个用户接下来最可能想问的后续问题。
 要求：每个不超过20个字，一行一个，不要编号，不要解释，只输出3行。
@@ -25,6 +26,7 @@ def gen_followups(client, model: str, question: str, answer: str) -> list[str]:
             messages=messages,
             temperature=0.3,
             max_tokens=900,
+            **mimo_request_options(model),
         )
         usage.record(resp)
         raw = resp.choices[0].message.content or ""
@@ -36,6 +38,7 @@ def gen_followups(client, model: str, question: str, answer: str) -> list[str]:
                 messages=messages,
                 temperature=0.3,
                 max_tokens=1800,
+                **mimo_request_options(model),
             )
             usage.record(resp)
             raw = resp.choices[0].message.content or ""

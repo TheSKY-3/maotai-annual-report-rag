@@ -503,6 +503,20 @@ describe('App 生成后端切换', () => {
     vi.unstubAllGlobals()
   })
 
+  it('选小米 MiMo 时只发送后端选项，网页不转发 DeepSeek 密钥', async () => {
+    const mock = stubAskStream(events)
+    renderChat()
+    fireEvent.change(screen.getByLabelText('DeepSeek API Key'), { target: { value: 'sk-other' } })
+    fireEvent.click(screen.getByRole('button', { name: '小米 MiMo Flash' }))
+    expect(screen.queryByLabelText('DeepSeek API Key')).toBeNull()
+    await ask('营收多少？')
+    await waitFor(() => expect(askCalls(mock)).toHaveLength(1))
+    const body = JSON.parse(askCalls(mock)[0][1].body)
+    expect(body.backend).toBe('mimo')
+    expect(body.api_key).toBeUndefined()
+    vi.unstubAllGlobals()
+  })
+
   it('切回云端：请求带 backend cloud 与自填 Key', async () => {
     const mock = stubAskStream(events)
     renderChat()

@@ -199,9 +199,10 @@ function DecisionForm({ item, review, busy, save }: {
   )
 }
 
-function ForecastCard({ item, busy, save }: {
+function ForecastCard({ item, busy, save, onScenario }: {
   item: ForecastItem; busy: boolean
   save: (id: string, data: ForecastDecisionInput) => Promise<boolean>
+  onScenario?: (item: ForecastItem) => void
 }) {
   const heading = item.company_name + ' ' + item.year + ' 年 ' + METRICS[item.metric]
   const latest = item.decisions[0]
@@ -237,6 +238,7 @@ function ForecastCard({ item, busy, save }: {
         </div>
       </div>
       {item.assumptions && <p className="forecast-assumptions"><strong>关键经营假设</strong> {item.assumptions}</p>}
+      {onScenario && <button className="interim-secondary" type="button" onClick={() => onScenario(item)}>进入情景与估值</button>}
       {item.evidence_error && <p className="forecast-notice" role="status">{item.evidence_error}</p>}
       {!review && !item.evidence_error && <p className="forecast-notice" role="status">待导入同年三季报</p>}
       {stale && <p className="forecast-notice" role="status">历史决定基于旧版财报，请复核新证据。</p>}
@@ -253,7 +255,7 @@ function ForecastCard({ item, busy, save }: {
   )
 }
 
-export default function ForecastReviews() {
+export default function ForecastReviews({ onScenario }: { onScenario?: (item: ForecastItem) => void }) {
   const [items, setItems] = useState<ForecastItem[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -403,7 +405,7 @@ export default function ForecastReviews() {
         {error && <p className="error" role="alert">{error}</p>}
         {loading ? <p role="status" className="forecast-note">正在读取盈利预测…</p>
           : !items.length && !error && <p className="forecast-empty">尚未保存盈利预测。</p>}
-        {items.map(item => <ForecastCard key={item.id} item={item} busy={busy || loading} save={save} />)}
+        {items.map(item => <ForecastCard key={item.id} item={item} busy={busy || loading} save={save} onScenario={onScenario} />)}
       </section>
     </main>
   )

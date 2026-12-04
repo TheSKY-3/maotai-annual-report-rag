@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { YEARS, type ConversationSummary, type ReadyInfo } from '../api'
+import { YEARS, type ConversationSummary, type ModelBackend, type ReadyInfo } from '../api'
 import ConversationHistory from './ConversationHistory'
 
-export type Mode = 'interim' | 'forecast' | 'chat' | 'compare'
-export type Backend = 'cloud' | 'ollama'
+export type Mode = 'interim' | 'forecast' | 'scenario' | 'chat' | 'compare'
+export type Backend = ModelBackend
 
 /** 常驻侧栏：模式/年份/后端/Key/Agent/清空，全部即时生效。 */
 export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend,
@@ -30,7 +30,8 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
   onSwitchChat?: (id: string) => void
   onDeleteChat?: (id: string) => void
 }) {
-  const hasKey = !!apiKey.trim() || !!ready?.api_key_configured
+  const hasKey = !!apiKey.trim() || (ready?.backend === 'cloud' && ready.api_key_configured)
+  const hasMimoKey = ready?.mimo_api_key_configured ?? (ready?.backend === 'mimo' && ready.api_key_configured)
   const [showModels, setShowModels] = useState(false)
   return (
     <aside className="sidebar">
@@ -42,11 +43,12 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
       <nav className="section-nav" aria-label="功能导航">
         <button aria-pressed={mode === 'interim'} onClick={() => onMode('interim')}>财报对比</button>
         <button aria-pressed={mode === 'forecast'} onClick={() => onMode('forecast')}>盈利预测复核</button>
+        <button aria-pressed={mode === 'scenario'} onClick={() => onMode('scenario')}>情景与估值</button>
         <button aria-pressed={mode === 'chat'} onClick={() => onMode('chat')}>对话问答</button>
         <button aria-pressed={mode === 'compare'} onClick={() => onMode('compare')}>双年对比</button>
       </nav>
 
-      {mode !== 'interim' && mode !== 'forecast' && conversations && (
+      {(mode === 'chat' || mode === 'compare') && conversations && (
         <ConversationHistory
           conversations={conversations} activeId={activeId ?? null} busy={busy}
           onNew={onNewChat ?? (() => {})} onSwitch={onSwitchChat ?? (() => {})}
@@ -72,10 +74,16 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
         : <p className="side-label">生成模型</p>)}
       <div id="side-model-settings" className="side-model-settings" hidden={mode === 'forecast' || (mode === 'interim' && !showModels)}>
         <div className="seg">
+          <button aria-pressed={backend === 'mimo'} onClick={() => onBackend('mimo')}>小米 MiMo Flash</button>
           <button aria-pressed={backend === 'cloud'} onClick={() => onBackend('cloud')}>云端 DeepSeek</button>
           <button aria-pressed={backend === 'ollama'} onClick={() => onBackend('ollama')}>本地 Ollama</button>
         </div>
-        {backend === 'cloud' ? (
+        {backend === 'mimo' ? (
+          <span className={`conn-pill${hasMimoKey ? '' : ' off'}`}>
+            <span className="dot" />
+            {hasMimoKey ? 'MiMo Flash · 密钥已配置' : 'MiMo Flash · 请在服务端配置密钥'}
+          </span>
+        ) : backend === 'cloud' ? (
           <>
             <span className={`conn-pill${hasKey ? '' : ' off'}`}>
               <span className="dot" />
@@ -95,7 +103,7 @@ export default function Sidebar({ mode, onMode, year, onYear, backend, onBackend
         )}
         {mode === 'interim' && <p className="side-caption">用于生成复核建议和一页报告。</p>}
       </div>
-      {mode !== 'interim' && mode !== 'forecast' && <>
+      {(mode === 'chat' || mode === 'compare') && <>
       <label className="side-check">
         <input
           type="checkbox"

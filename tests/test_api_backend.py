@@ -16,6 +16,11 @@ from src.ask import _meta
 from src.config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, GEN_MODEL,
                         OLLAMA_BASE_URL)
 
+@pytest.fixture(autouse=True)
+def isolate_mimo_configuration(monkeypatch, tmp_path):
+    monkeypatch.delenv("MIMO_API_KEY", raising=False)
+    monkeypatch.setattr(api, "_MIMO_KEY_FILE", tmp_path / "mimo.key")
+
 
 # ---- _resolve：显式 backend 优先于环境变量 ----
 
@@ -72,6 +77,33 @@ def test_resolve_default_behavior_unchanged(monkeypatch):
 def test_resolve_model_override_still_wins(monkeypatch):
     client, model = api._resolve(None, "my-model", backend="ollama")
     assert model == "my-model"
+
+
+def test_mimo_uses_server_key_and_flash_model(monkeypatch):
+    monkeypatch.setenv("MIMO_API_KEY", "test-mimo-key")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-deepseek-key")
+    monkeypatch.delenv("RAG_BASE_URL", raising=False)
+    client, model = api._resolve("test-deepseek-key", None, backend="mimo")
+    assert str(client.base_url).rstrip("/") == "https://api.xiaomimimo.com/v1"
+    assert client.api_key == "test-mimo-key"
+    assert model == "mimo-v2.6-flash"
+    assert api._default_backend() == ("mimo", model, True)
+
+
+def test_local_mimo_configuration_exposes_status_without_key(monkeypatch, tmp_path):
+    key_file = tmp_path / "mimo.key"
+    key_file.write_text("test-mimo-secret", encoding="utf-8")
+    monkeypatch.delenv("RAG_BASE_URL", raising=False)
+    assert api._resolve(None, None)[0].api_key == "test-mimo-secret"
+    response = TestClient(api.app).get("/ready")
+    assert response.json()["mimo_api_key_configured"] is True
+    assert "test-mimo-secret" not in response.text
+
+
+def test_mimo_without_server_key_returns_configuration_error():
+    response = TestClient(api.app).post("/ask", json={"question": "营收是多少？", "backend": "mimo"})
+    assert response.status_code == 422
+    assert "MIMO_API_KEY" in response.json()["detail"]
 
 
 # ---- sources.direct 透传 ----

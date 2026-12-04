@@ -3,13 +3,14 @@ import {
   answerNumbers, createConversation, deleteConversation, fetchReady,
   getConversation, listConversations, stepLabel, streamAsk,
   type AskMeta, type ConversationSummary, type ReadyInfo, type StoredMessage,
-  type StreamEvent,
+  type StreamEvent, type ForecastItem,
 } from './api'
 import AnswerText from './components/AnswerText'
 import CompareView from './components/CompareView'
 import ExcelCopy from './components/ExcelCopy'
 import InterimReports from './components/InterimReports'
 import ForecastReviews from './components/ForecastReviews'
+import ScenarioAnalysis from './components/ScenarioAnalysis'
 import Sidebar, { type Backend, type Mode } from './components/Sidebar'
 import SourceCard from './components/SourceCard'
 
@@ -49,6 +50,7 @@ export default function App() {
   const [forceAgent, setForceAgent] = useState(false)
   const [backend, setBackend] = useState<Backend>('cloud')
   const [mode, setMode] = useState<Mode>('interim')
+  const [scenarioForecast, setScenarioForecast] = useState<ForecastItem | null>(null)
   const [ready, setReady] = useState<ReadyInfo | null>(null)
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('maotai.sideCollapsed') === '1' } catch { return false }
@@ -70,6 +72,7 @@ export default function App() {
       if (!live) return
       setReady(r)
       if (r?.backend === 'ollama') setBackend('ollama')
+      if (r?.backend === 'mimo') setBackend('mimo')
     })
     return () => { live = false }
   }, [])
@@ -120,6 +123,11 @@ export default function App() {
     setInput(question)
     setMode('chat')
     requestAnimationFrame(() => composerRef.current?.focus())
+  }
+
+  function openScenario(item: ForecastItem) {
+    setScenarioForecast(item)
+    setMode('scenario')
   }
 
   async function deleteChat(id: string) {
@@ -193,7 +201,7 @@ export default function App() {
   return (
     <div className={`app${collapsed ? ' side-collapsed' : ''}`}>
       <Sidebar
-        mode={mode} onMode={setMode}
+        mode={mode} onMode={next => { if (next === 'scenario' && mode !== 'scenario') setScenarioForecast(null); setMode(next) }}
         year={year} onYear={setYear}
         backend={backend} onBackend={setBackend}
         apiKey={apiKey} onApiKey={setApiKey}
@@ -218,6 +226,11 @@ export default function App() {
               <h1>盈利预测复核</h1>
               <p className="tagline">保存新财报披露前的全年预测，测算四季度达标压力并记录研究决定。</p>
             </header>
+          ) : mode === 'scenario' ? (
+            <header className="page-head interim-page-head">
+              <h1>情景与估值</h1>
+              <p className="tagline">基于三季报实际业绩和四季度经营假设，测算全年盈利及每股估值区间。</p>
+            </header>
           ) : (
             <header className="page-head">
               <p className="eyebrow">{mode === 'chat' ? '对话问答' : '双年对比'}</p>
@@ -231,7 +244,9 @@ export default function App() {
               modelSettings={{ backend, api_key: backend === 'cloud' ? apiKey.trim() || undefined : undefined }} />
           </div>
 
-          {mode === 'forecast' && <ForecastReviews />}
+          {mode === 'forecast' && <ForecastReviews onScenario={openScenario} />}
+          {mode === 'scenario' && <ScenarioAnalysis initialForecast={scenarioForecast}
+            modelSettings={{ backend, api_key: backend === 'cloud' ? apiKey.trim() || undefined : undefined }} />}
 
           {mode === 'chat' && (
             <main className={`thread${msgs.length === 0 ? ' empty' : ''}`}>
@@ -298,7 +313,8 @@ export default function App() {
                               : m.meta.route === 'peer_cash_flow_agent' ? '现金流原因追查'
                                 : m.meta.comparison ? '同业指标对比' : m.meta.route === 'agent' ? 'Agent 工具循环' : '直通检索'}
                           </span>
-                          {m.meta.latency_ms ?? '—'}ms · ¥{m.meta.cost_cny ?? '—'}
+                          {m.meta.latency_ms ?? '—'}ms
+                          {m.meta.cost_cny != null && <> · ¥{m.meta.cost_cny}</>}
                         </p>
                       )}
                       {m.meta?.comparison && (
