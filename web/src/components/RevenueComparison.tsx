@@ -97,7 +97,7 @@ export default function RevenueComparison() {
                         const amount = amountFormatter.format(Number(cell.amount_yuan) / 100_000_000)
                         return (
                           <td key={cell.year}>
-                            <a href={cell.source_url} target="_blank" rel="noopener noreferrer"
+                            <a className="amount-link" href={cell.source_url} target="_blank" rel="noopener noreferrer"
                               aria-label={`${row.company_name} ${cell.year} 年${metric.name} ${amount} 亿元，查看年报第 ${cell.page} 页`}>
                               {amount}
                             </a>

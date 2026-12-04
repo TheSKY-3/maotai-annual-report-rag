@@ -1,4 +1,5 @@
 import type { CashFlowFollowup, FollowupAdvice, FollowupDecision, FollowupEvidence } from './api'
+import reportPalette from './reportPalette.css?raw'
 
 export const METRICS = {
   sales_cash: '销售收款',
@@ -69,29 +70,30 @@ export function cashFlowReportHtml(
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>${text(title)}</title>
 <style>
+${reportPalette}
 *{box-sizing:border-box}
-body{margin:0;background:#f6f8fc;color:#18253b;font:14px/1.65 Inter,"Microsoft YaHei",system-ui,sans-serif}
-main{max-width:760px;margin:24px auto;padding:34px;background:#fff;border-top:4px solid #2055bb}
-header{padding-bottom:16px;border-bottom:1px solid #dce4f0}
+body{margin:0;background:var(--paper);color:var(--text);font:14px/1.65 Inter,"Microsoft YaHei",system-ui,sans-serif}
+main{max-width:760px;margin:24px auto;padding:34px;background:var(--card);border-top:3px solid var(--text)}
+header{padding-bottom:16px;border-bottom:1px solid var(--line)}
 h1,h2,p{margin:0}
-h1{margin:4px 0;font-size:clamp(23px,5vw,33px);line-height:1.22}
+h1{margin:4px 0;font-family:var(--heading-font);font-size:clamp(23px,5vw,33px);line-height:1.22}
 h2{font-size:17px;margin-bottom:6px}
 section{margin-top:19px}
-.status{font-size:13px;font-weight:700;color:#17345d}
-.question,.note{color:#53627a;font-size:13px}
-.summary{background:#eff4fc;border-left:3px solid #b69455;padding:13px 16px}
+.status{font-size:13px;font-weight:700;color:var(--text)}
+.question,.note{color:var(--muted);font-size:13px}
+.summary{background:var(--wash);border-left:3px solid var(--line);padding:13px 16px}
 .summary p,dd{white-space:pre-wrap;overflow-wrap:anywhere}
 .table{overflow:auto}
 table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #dce4f0;white-space:nowrap}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
 :is(th,td):nth-child(n+2):nth-child(-n+4){text-align:right}
-thead{background:#eff4fc}
-a{color:#2055bb;text-underline-offset:3px}
+thead{background:var(--paper);border-top:2px solid var(--text)}
+a{color:var(--accent);text-underline-offset:3px}
 .note{margin-top:6px}
 dl{margin:0;display:grid;gap:6px}
 dt{font-weight:700} dd{margin:0}
 @media(max-width:600px){main{margin:0;padding:18px}th,td{padding:5px}}
-@media print{@page{size:A4;margin:14mm}body{background:white}main{margin:0;max-width:none;padding:0;border:0}section{break-inside:avoid}}
+@media print{@page{size:A4;margin:14mm}body,main{background:white}main{margin:0;max-width:none;padding:0;border:0}section{break-inside:avoid}}
 </style>
 </head>
 <body><main>
