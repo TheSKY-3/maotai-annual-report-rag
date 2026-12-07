@@ -140,18 +140,18 @@ React 首页是统一的对话入口。可直接问年报、比较两年数据�
 自动路由到 **Function Calling 工具循环**：大模型自己决定调哪个工具——
 `search_reports` 按年检索、`page_direct` 整页直读、`compare_years` 跨年
 分别取证——分多轮取齐证据后再作答；简单题仍走原有直通管线，不白花
-延迟与费用。答案下方的**工具调用轨迹**可展开，Agent 每一步调了什么
+延迟与费用。答案下方的**查证记录**可展开，Agent 每一步调了什么
 工具、取回多少片段完全透明：
 
 <div align="center">
-<img src="docs/screenshots/agent_trace.png" width="720" alt="Agent 工具调用轨迹"/>
+<img src="docs/screenshots/agent_trace.png" width="720" alt="查证记录：每一步调用的工具、参数与取回片段数"/>
 </div>
 
 ### ⚡ 边生成边显示（流式输出）
 
 答案像打字机一样逐字蹦出，不用盯着转圈等全文：回答时上方实时显示当前阶段
 （正在检索 → 开始生成 → 数字接地校验），答案流出过程直接可见，完成后出处
-卡片自动挂出。下图是**生成中途**的真实截图——答案刚写到第 2 条的一半：
+卡片自动挂出。下图是**生成中途**的真实截图——答案写到第 4 条、还没收尾：
 
 <div align="center">
 <img src="docs/screenshots/streaming.png" width="720" alt="流式输出进行中"/>
