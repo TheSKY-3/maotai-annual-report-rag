@@ -17,6 +17,12 @@ export interface Step {
   n_hits: number
 }
 
+/** 查证记录的一条：流式阶段只有后端给的文字，答完才有结构化 step。 */
+export interface TraceItem {
+  label: string
+  step?: Step
+}
+
 export interface AskMeta {
   question: string
   answer: string

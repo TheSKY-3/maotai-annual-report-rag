@@ -3,7 +3,7 @@ import {
   answerNumbers, createConversation, deleteConversation, fetchReady,
   getConversation, listConversations, saveResearchExchange, stepLabel, streamAsk,
   type AskMeta, type ConversationSummary, type ReadyInfo, type StoredMessage,
-  type StreamEvent, type ForecastItem,
+  type StreamEvent, type ForecastItem, type TraceItem,
 } from './api'
 import AnswerText from './components/AnswerText'
 import AnswerBody from './components/AnswerBody'
@@ -25,7 +25,7 @@ interface Msg {
   text: string
   meta?: AskMeta
   error?: string
-  trace: string[]
+  trace: TraceItem[]
   research?: ResearchCard
 }
 
@@ -47,7 +47,10 @@ function toMsg(m: StoredMessage): Msg {
   const legacyForecastPrompt = research?.kind === 'prompt' && research.task.tool === 'forecast'
     && m.content.endsWith('请确认原全年预测。')
   const text = legacyForecastPrompt ? forecastQuestion(research.task) : m.content
-  return { role: m.role, text, meta, research, trace: meta?.steps?.map(stepLabel) ?? [] }
+  return {
+    role: m.role, text, meta, research,
+    trace: meta?.steps?.map(step => ({ label: stepLabel(step), step })) ?? [],
+  }
 }
 
 export default function App() {
@@ -230,7 +233,7 @@ export default function App() {
     try {
       await streamAsk(q, (e: StreamEvent) => {
         if (e.event === 'status')
-          patchLast(m => ({ ...m, trace: [...m.trace, e.data.label] }))
+          patchLast(m => ({ ...m, trace: [...m.trace, { label: e.data.label }] }))
         else if (e.event === 'delta')
           patchLast(m => ({ ...m, text: m.text + e.data.text }))
         else if (e.event === 'replace')
@@ -240,7 +243,7 @@ export default function App() {
             ...m,
             meta: e.data.meta,
             trace: e.data.meta.steps?.length
-              ? e.data.meta.steps.map(stepLabel)
+              ? e.data.meta.steps.map(step => ({ label: stepLabel(step), step }))
               : m.trace,
           }))
         else if (e.event === 'error')
@@ -338,7 +341,7 @@ export default function App() {
                     <p className="bubble">{m.text}</p>
                   ) : (
                     <>
-                      {!!m.trace.length && <ToolTrace steps={m.trace} running={busy && i === msgs.length - 1} />}
+                      {!!m.trace.length && <ToolTrace items={m.trace} running={busy && i === msgs.length - 1} />}
                       {m.meta?.refused && <span className="badge-refused">拒答</span>}
                       {m.text && (
                         <div className={`answer${busy && i === msgs.length - 1 && !m.meta && !m.research ? ' streaming' : ''}`}>

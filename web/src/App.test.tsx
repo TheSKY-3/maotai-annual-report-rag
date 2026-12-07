@@ -316,7 +316,7 @@ describe('App 预设与设置', () => {
     vi.unstubAllGlobals()
   })
 
-  it('流式期间时间线展开且逐条累积，答完收起成摘要', async () => {
+  it('流式期间逐条累积，答完保持展开', async () => {
     const s = stubControlled()
     renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '跨年对比？' } })
@@ -327,12 +327,10 @@ describe('App 预设与设置', () => {
     expect(screen.getByText(/调用 compare_metric/)).toBeVisible()
     s.push(`event: done\ndata: {"meta":${JSON.stringify(BASE_META)}}\n\n`)
     s.end()
-    const summary = await screen.findByText('过程 · 2 步')
+    const summary = await screen.findByText('查证记录 · 2 步')
     const box = summary.closest('details')!
-    await waitFor(() => expect(box.open).toBe(false))
-    expect(screen.getByText(/调用 search_by_year/)).not.toBeVisible()
-    fireEvent.click(summary)
-    expect(screen.getByText(/调用 compare_metric/)).toBeVisible()
+    await waitFor(() => expect(box.open).toBe(true))
+    expect(screen.getByText(/调用 search_by_year/)).toBeVisible()
     vi.unstubAllGlobals()
   })
 
@@ -347,13 +345,12 @@ describe('App 预设与设置', () => {
     s.push('event: replace\ndata: {"text":"增长 34.89%。"}\n\n')
     s.push(`event: done\ndata: {"meta":${JSON.stringify(BASE_META)}}\n\n`)
     s.end()
-    const summary = await screen.findByText('过程 · 1 步')
-    fireEvent.click(summary)
+    await screen.findByText('查证记录 · 1 步')
     expect(screen.getByText(/调用 compare_years/)).toBeVisible()
     vi.unstubAllGlobals()
   })
 
-  it('答完后时间线换成结构化工具清单', async () => {
+  it('答完后换成带参数标签的查证条目', async () => {
     stubFresh([
       'event: status\ndata: {"label":"检索并核对证据中…"}\n\n',
       ...answerEvents({
@@ -367,11 +364,12 @@ describe('App 预设与设置', () => {
     renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '跨年对比？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
-    const summary = await screen.findByText('过程 · 2 步')
-    fireEvent.click(summary)
-    expect(screen.getByText(
-      '调用 compare_metric（metric: 净利润、years: [2022, 2025]），取回 3 个片段',
-    )).toBeVisible()
+    await screen.findByText('查证记录 · 2 步')
+    const item = screen.getByText('compare_metric').closest('li')!
+    expect(within(item).getByText('净利润')).toBeVisible()
+    expect(within(item).getByText('2022')).toBeVisible()
+    expect(within(item).getByText('2025')).toBeVisible()
+    expect(within(item).getByText('取回 3 段')).toBeVisible()
     expect(screen.queryByText('检索并核对证据中…')).toBeNull()
     vi.unstubAllGlobals()
   })
@@ -384,8 +382,7 @@ describe('App 预设与设置', () => {
     renderChat()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '营收多少？' } })
     fireEvent.click(screen.getByRole('button', { name: /发送/ }))
-    const summary = await screen.findByText('过程 · 1 步')
-    fireEvent.click(summary)
+    await screen.findByText('查证记录 · 1 步')
     expect(screen.getByText('检索年报…')).toBeVisible()
     vi.unstubAllGlobals()
   })

@@ -366,7 +366,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
   background: var(--wash); border-radius: 8px; padding: 8px 10px; margin: 8px 0 0; line-height: 1.7;
 }
 
-/* ---- 工具调用时间线 ---- */
+/* ---- 查证记录 ---- */
 .trace { margin: 0 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--wash); }
 .trace summary {
   display: flex; align-items: center; gap: 8px; padding: 7px 10px;
@@ -387,14 +387,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
   margin: 0; padding: 6px; color: var(--muted); font-size: 12px;
 }
 .trace li {
-  display: flex; align-items: flex-start; gap: 8px; border-radius: 5px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-radius: 5px;
   padding: 4px 6px; font-variant-numeric: tabular-nums; line-height: 1.6; overflow-wrap: anywhere;
 }
-.trace-terminal {
-  flex: none; margin-top: 1px;
-  border: 1px solid var(--line); border-radius: 4px; background: var(--card);
-  color: var(--accent);
+.trace-index {
+  flex: none; display: grid; place-items: center; width: 17px; height: 17px;
+  border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 11px;
 }
+.trace-tool { color: var(--text); font-weight: 600; }
+.trace-arg {
+  padding: 0 7px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--card); color: var(--muted); font-size: 11.5px; line-height: 1.7;
+}
+.trace-hits { margin-left: auto; font-size: 11.5px; }
 .trace li.active { background: var(--card); color: var(--text); }
 
 /* ---- 追问建议 ---- */
