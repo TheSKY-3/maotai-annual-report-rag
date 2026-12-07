@@ -5,6 +5,7 @@
 """
 import json
 from pathlib import Path
+import subprocess
 from tempfile import NamedTemporaryFile
 import urllib.request
 
@@ -28,6 +29,23 @@ def peer_reports() -> list[tuple[str, str, str]]:
             for year, report in company["reports"].items()]
 
 
+def _is_pdf(data: bytes) -> bool:
+    return data.startswith(b"%PDF-") and b"%%EOF" in data[-1024:]
+
+
+def _fetch(url: str) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=300) as response:
+        return response.read()
+
+
+def _fetch_with_curl(url: str) -> bytes:
+    """pdf.dfcfw.com 的 EdgeOne WAF 按 TLS 指纹拦 Python 客户端，下发 JS 挑战页；curl 能通过。"""
+    return subprocess.run(
+        ["curl", "-sSL", "--fail", "--max-time", "300", url],
+        capture_output=True, check=True).stdout
+
+
 def download(filename: str, title: str, url: str) -> None:
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     dest = RAW_DIR / filename
@@ -37,11 +55,13 @@ def download(filename: str, title: str, url: str) -> None:
                 print(f"{dest.name} 已存在，跳过")
                 return
     print(f"下载 {title} ...")
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=300) as response:
-        data = response.read()
-    if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-1024:]:
-        raise SystemExit(f"{url} 返回的不是 PDF，接口可能已变更")
+    data = _fetch(url)
+    if not _is_pdf(data):
+        data = _fetch_with_curl(url)
+    if not _is_pdf(data):
+        raise SystemExit(
+            f"{url} 返回的不是 PDF（{len(data)} 字节，首字节 {data[:8]!r}），"
+            "接口可能已变更或被反爬拦截")
     pending = None
     try:
         with NamedTemporaryFile(dir=RAW_DIR, delete=False) as temp:
