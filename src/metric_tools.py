@@ -42,16 +42,20 @@ def metric_keys() -> list[str]:
     return list(_data().keys())
 
 
+_SUBJECT_TOKENS = ("母公司", "子公司", "少数股东")
+
+
 def resolve_metric(name: str) -> tuple[str, dict] | None:
     """把用户/模型写的指标名归一到 (key, definition)。
 
     先精确匹配 key/label/alias；再按“最长包含”匹配，避免“净利润”抢走
-    “扣非净利润”。找不到返回 None。
+    “扣非净利润”。指标表只有合并报表口径，问句指明母公司/子公司/少数股东
+    时不猜，返回 None。找不到返回 None。
     """
     q = _norm(name)
     if not q:
         return None
-    best: tuple[int, str, dict] | None = None
+    best: tuple[int, str, dict, str] | None = None
     for key, m in _data().items():
         names = [key, m.get("label", ""), *(m.get("aliases") or [])]
         for cand in names:
@@ -61,8 +65,13 @@ def resolve_metric(name: str) -> tuple[str, dict] | None:
             if q == c:
                 return key, m
             if c in q and (best is None or len(c) > best[0]):
-                best = (len(c), key, m)
-    return (best[1], best[2]) if best else None
+                best = (len(c), key, m, "".join(_norm(n) for n in names))
+    if not best:
+        return None
+    _, key, m, joined = best
+    if any(tok in q and tok not in joined for tok in _SUBJECT_TOKENS):
+        return None
+    return key, m
 
 
 def _years(m: dict) -> list[int]:

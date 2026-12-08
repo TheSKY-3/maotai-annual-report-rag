@@ -18,3 +18,7 @@ data/models/
 
 # 报告构建产物
 report/_build/
+
+# 前端依赖与构建产物不进构建上下文，界面由镜像里的 node 阶段构建
+web/node_modules/
+web/dist/

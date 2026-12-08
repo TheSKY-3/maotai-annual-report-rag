@@ -12,6 +12,7 @@ E5 起（2026-11）：每块文字前置大模型生成的语境句
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -71,12 +72,23 @@ def _chunk_summary(path_str: str, _mtime_ns: int, _size: int
     return count, tuple(sorted(years)), malformed
 
 
+@lru_cache(maxsize=4)
+def _sha256(path_str: str, _mtime_ns: int, _size: int) -> str:
+    """文件内容指纹；按 mtime/size 失效，用于识别线上跑的是哪一版索引。"""
+    digest = hashlib.sha256()
+    with open(path_str, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def _file_info(path: Path) -> dict:
     if not path.exists():
         return {"exists": False}
     st = path.stat()
     return {"exists": True, "bytes": st.st_size,
-            "mtime": int(st.st_mtime)}
+            "mtime": int(st.st_mtime),
+            "sha256": _sha256(str(path), st.st_mtime_ns, st.st_size)}
 
 
 def index_status() -> dict:

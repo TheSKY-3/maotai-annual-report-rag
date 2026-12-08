@@ -258,9 +258,9 @@ cd maotai-annual-report-rag
 docker compose up --build
 ```
 
-- 网页界面：http://localhost:8501 （Streamlit 版，首次启动自动补齐年报和嵌入模型）
+- 网页界面：http://localhost:8000 （React 版，首次启动自动补齐年报和嵌入模型）
 - API 文档：http://localhost:8000/docs
-- 注：当前 Docker 镜像内置 Streamlit 界面；**React 界面**用方式二源码构建后由 FastAPI 单端口交付（http://localhost:8000）。
+- 注：镜像构建时会用 Node 构建 `web/`，由 FastAPI 单端口同时交付网页与 API。
 - （可选）云端生成：在项目根目录建 `.env` 写入 `DEEPSEEK_API_KEY=sk-…`，
   或启动后直接在网页**侧边栏粘贴自己的 Key**。不配 Key 也可配合
   本地 Ollama 使用（需自行安装并映射模型目录进容器）。

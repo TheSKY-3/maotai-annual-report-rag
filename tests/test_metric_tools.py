@@ -39,6 +39,16 @@ def test_resolve_metric_prefers_exact_and_longest():
     assert mt.resolve_metric("不存在的指标") is None
 
 
+def test_resolve_metric_rejects_other_subject():
+    assert mt.resolve_metric("子公司净利润") is None
+    assert mt.resolve_metric("母公司净利润") is None
+    assert mt.resolve_metric("少数股东损益") is None
+    assert mt.lookup_metric("子公司净利润", 2024) == []
+    assert mt.compare_metric("母公司净利润", [2024, 2025]) == []
+    assert mt.resolve_metric("净利润")[0] == "net_profit"
+    assert mt.resolve_metric("2024年归母净利润是多少")[0] == "net_profit"
+
+
 def test_lookup_metric_single_year_and_all_years():
     hits = mt.lookup_metric("营业总收入", 2024)
     assert len(hits) == 1

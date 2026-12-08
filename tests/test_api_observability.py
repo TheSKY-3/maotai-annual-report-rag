@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -33,6 +34,15 @@ def test_ready_reports_index_and_model(monkeypatch):
     assert body["model"] == "deepseek-flash"
     assert body["api_key_configured"] is True
     assert "sk-" not in resp.text
+
+
+def test_ready_reports_index_fingerprint(monkeypatch):
+    monkeypatch.setattr(api, "_default_backend",
+                        lambda: ("cloud", "deepseek-flash", True))
+    body = TestClient(api.app).get("/ready").json()
+    chunks_file = Path(body["index"]["chunks_file"])
+    assert body["index"]["chunks_file_info"]["sha256"] == hashlib.sha256(
+        chunks_file.read_bytes()).hexdigest()
 
 
 def test_ready_returns_503_with_reason(monkeypatch):
