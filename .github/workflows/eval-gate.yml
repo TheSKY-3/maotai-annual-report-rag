@@ -60,6 +60,44 @@ jobs:
           name: holdout-retrieval-results
           path: results/holdout_retrieval.json
 
+  tests:
+    # 前端 vitest 与后端 pytest：改动破坏已有行为时在这里拦住，不等到评测水位掉。
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 前端测试与构建
+        working-directory: web
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安装后端依赖（CPU 版 torch，pytest/httpx 供测试用）
+        run: |
+          pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt pytest httpx
+
+      - name: 缓存嵌入模型（BGE-small-zh，约 90MB）
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-bge-small-zh-v1.5
+
+      - name: 后端测试
+        run: python -m pytest -q
+
   answers:
     # 仅手动勾选 run_answers 时运行：云端 API 有真实成本，密钥存仓库 Secrets
     if: github.event_name == 'workflow_dispatch' && inputs.run_answers
