@@ -3,11 +3,20 @@ import sys
 from pathlib import Path
 
 import pdfplumber
+import pytest
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src import cite_locate
+
+_RAW_PDFS = Path(__file__).resolve().parent.parent / "data" / "raw_pdfs"
+pytestmark = pytest.mark.skipif(
+    not all((_RAW_PDFS / f"{name}.pdf").exists() for name in (
+        "moutai_2022", "moutai_2023", "moutai_2024", "moutai_2025",
+        "wuliangye_2024", "wuliangye_2025")),
+    reason="需要 data/raw_pdfs 原始年报（scripts/prepare_data.py 下载，CI 不拉取）",
+)
 
 RES = 150
 

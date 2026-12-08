@@ -4,7 +4,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import pytest
+
 from src import cite_locate
+
+_RAW_PDFS = Path(__file__).resolve().parent.parent / "data" / "raw_pdfs"
+pytestmark = pytest.mark.skipif(
+    not all((_RAW_PDFS / f"{name}.pdf").exists() for name in (
+        "moutai_2022", "moutai_2023", "moutai_2024", "moutai_2025",
+        "wuliangye_2024", "wuliangye_2025")),
+    reason="需要 data/raw_pdfs 原始年报（scripts/prepare_data.py 下载，CI 不拉取）",
+)
 
 ID175 = ("1. 2024年董事、监事和高级管理人员从公司获得的税前报酬总额合计为680.93。"
          " [来源: 2024年报 P26]")

@@ -9,7 +9,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import pytest
+
 from src import cite_locate
+
+_RAW_PDFS = Path(__file__).resolve().parent.parent / "data" / "raw_pdfs"
+pytestmark = pytest.mark.skipif(
+    not all((_RAW_PDFS / f"{name}.pdf").exists() for name in (
+        "moutai_2022", "moutai_2023", "moutai_2024", "moutai_2025",
+        "wuliangye_2024", "wuliangye_2025")),
+    reason="需要 data/raw_pdfs 原始年报（scripts/prepare_data.py 下载，CI 不拉取）",
+)
 
 P64_EVIDENCE = (
     "五、净利润（净亏损以“－”号填列）  89,334,728,025.90 77,521,476,277.80 \n"
