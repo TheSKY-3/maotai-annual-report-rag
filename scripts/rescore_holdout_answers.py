@@ -13,6 +13,7 @@
 用法: .venv/Scripts/python.exe scripts/rescore_holdout_answers.py
 输出: results/holdout_answer_rescore.json
 """
+import argparse
 import json
 import sys
 from collections import defaultdict
@@ -29,6 +30,11 @@ from evaluate_answers import gold_numbers  # noqa: E402
 PAIRS = [
     ("调参50题", "results/agentic_cloud_answers.json", "data/gold/questions.jsonl"),
     ("留出150题", "results/holdout_cloud_answers.json", "data/gold/holdout.jsonl"),
+    # MiMo 结果同样走 clean 口径重打分；文件缺失时跳过，不破坏旧看板。
+    ("调参50题·MiMo", "results/mimo_v26_flash_20261204_answers.json",
+     "data/gold/questions.jsonl"),
+    ("留出150题·MiMo", "results/mimo_v26_flash_20261204_holdout_answers.json",
+     "data/gold/holdout.jsonl"),
 ]
 
 
@@ -63,30 +69,66 @@ def rate(vals):
     return round(sum(vals) / len(vals), 4) if vals else None
 
 
-def main():
+def load_gold(path: Path) -> dict:
+    return {json.loads(line)["id"]: json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()}
+
+
+def rescore_path(ans_path: Path, gold_path: Path) -> dict:
+    rows = json.loads(ans_path.read_text(encoding="utf-8"))["rows"]
+    old, new, flipped = rescore(rows, load_gold(gold_path))
+    return {
+        "by_type": {t: {"n": len(old[t]),
+                        "old": rate(old[t]), "new": rate(new[t])}
+                    for t in ["有答案题", "fact", "cross_page", "cross_year"]},
+        "flipped_count": len(flipped),
+        "flipped": flipped,
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--answers", default=None,
+                        help="只重打分指定 answers JSON（如 MiMo 结果文件）")
+    parser.add_argument("--gold", default=None,
+                        help="配合 --answers 使用的 gold jsonl 路径")
+    parser.add_argument("--label", default=None, help="输出中的标签名")
+    parser.add_argument("--no-write", action="store_true",
+                        help="配合 --answers 时只打印，不覆盖 holdout_answer_rescore.json")
+    args = parser.parse_args(argv)
+
     out = {}
-    for label, ans_path, gold_path in PAIRS:
-        rows = json.loads((PROJECT / ans_path).read_text(encoding="utf-8"))["rows"]
-        gold = {json.loads(l)["id"]: json.loads(l)
-                for l in (PROJECT / gold_path).read_text(encoding="utf-8").splitlines()
-                if l.strip()}
-        old, new, flipped = rescore(rows, gold)
-        out[label] = {
-            "by_type": {t: {"n": len(old[t]),
-                            "old": rate(old[t]), "new": rate(new[t])}
-                        for t in ["有答案题", "fact", "cross_page", "cross_year"]},
-            "flipped_count": len(flipped),
-            "flipped": flipped,
-        }
+    pairs = list(PAIRS)
+    if args.answers:
+        ans_path = Path(args.answers)
+        gold_path = Path(args.gold or "data/gold/holdout.jsonl")
+        pairs = [(args.label or ans_path.stem, str(ans_path), str(gold_path))]
+
+    for label, ans_path, gold_path in pairs:
+        ans_file = PROJECT / ans_path
+        gold_file = PROJECT / gold_path
+        if not ans_file.exists() or not gold_file.exists():
+            print(f"跳过（缺失文件）: {label}")
+            continue
+        out[label] = rescore_path(ans_file, gold_file)
         print(f"\n=== {label} answer_correct（旧口径 → 修正口径）===")
         for t in ["有答案题", "fact", "cross_page", "cross_year"]:
             b = out[label]["by_type"][t]
             print(f"  {t:10s} n={b['n']:3d}  {b['old']:.2%} → {b['new']:.2%}")
-        print(f"  判定翻转题数: {len(flipped)}")
+        print(f"  判定翻转题数: {out[label]['flipped_count']}")
 
-    (PROJECT / "results/holdout_answer_rescore.json").write_text(
-        json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    print("\n-> results/holdout_answer_rescore.json")
+    if not args.no_write:
+        dest = PROJECT / "results/holdout_answer_rescore.json"
+        if args.answers:
+            existing = {}
+            if dest.exists():
+                existing = json.loads(dest.read_text(encoding="utf-8"))
+            existing.update(out)
+            out = existing
+        dest.write_text(json.dumps(out, ensure_ascii=False, indent=1),
+                        encoding="utf-8")
+        print("\n-> results/holdout_answer_rescore.json")
 
 
 if __name__ == "__main__":

@@ -21,8 +21,9 @@ import sys
 from openai import APIError, BadRequestError, OpenAI
 from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageFunctionToolCall
 
-from src import claims as structured_claims
-from src import interim_reports, metric_tools, numeric, peer_cash_flow, peer_compare, report_investigation, report_scope, usage
+from src import (claims as structured_claims, interim_reports, metric_tools,
+                 numeric, output_guard, peer_cash_flow, peer_compare,
+                 question_scope, report_investigation, report_scope, usage)
 from src.config import GEN_MODEL, OLLAMA_BASE_URL, RETRY_TOP_K, TOP_K, YEARS, mimo_request_options
 from src.hybrid import detect_years
 from src.pipeline import get_page_reader, get_search
@@ -183,10 +184,22 @@ def _complete(client: OpenAI, model: str, prompt: str) -> str:
         model=model,
         messages=[{"role": "user", "content": prompt}],
         temperature=0.1,
+        max_tokens=900,
         **mimo_request_options(model),
     )
     usage.record(resp)
-    return resp.choices[0].message.content or ""
+    text = resp.choices[0].message.content or ""
+    if not text.strip():
+        resp = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.1,
+            max_tokens=1800,
+            **mimo_request_options(model),
+        )
+        usage.record(resp)
+        text = resp.choices[0].message.content or ""
+    return text
 
 
 def retry_enabled() -> bool:
@@ -224,6 +237,16 @@ def _moutai_revenue_evidence(question: str, selected_year: int | None) -> list[d
             heading = f"贵州茅台 {year} 年主要会计数据（单位：元，本年金额在第一列）"
             return [dict(hit, text=f"{heading}\n{row[0].strip()}", direct=True)]
     return []
+
+
+def _scope_guard_meta(question: str, standalone: str | None = None) -> dict | None:
+    text = question_scope.scope_refusal(question)
+    if text is None:
+        return None
+    meta = _meta(question, standalone or question, text, [], "scope_guard")
+    meta.update({"structured": False, "citations": [], "violations": [],
+                 "degraded": False})
+    return meta
 
 
 def _structured_answer(client: OpenAI, search_fn, standalone: str,
@@ -272,7 +295,8 @@ def _structured_meta(question: str, standalone: str,
 
 
 def _agent_meta(question: str, standalone: str, text: str,
-                hits: list[dict], steps: list[dict]) -> dict:
+                hits: list[dict], steps: list[dict],
+                guard: dict | None = None) -> dict:
     """agent 自由文本逐句归属证据：出处由程序渲染，找不到的数字记违规。"""
     attributed, cites, missing = structured_claims.attribute_text(
         text, hits, skip={str(y) for y in YEARS},
@@ -281,12 +305,15 @@ def _agent_meta(question: str, standalone: str, text: str,
     for n in missing:
         if n not in seen:
             seen.append(n)
+    guard = guard or {}
+    violations = [f"数字在检索证据中找不到：{n}" for n in seen]
+    violations.extend(guard.get("violations") or [])
     meta = _meta(question, standalone, attributed, hits, "agent", steps)
     meta.update({
         "structured": False,
         "citations": cites,
-        "violations": [f"数字在检索证据中找不到：{n}" for n in seen],
-        "degraded": False,
+        "violations": violations,
+        "degraded": bool(guard.get("degraded", False)),
     })
     return meta
 
@@ -342,8 +369,14 @@ def _answer_core(client: OpenAI, search_fn, question: str, model: str,
     E8：见 _grounding_fix（RAG_GROUNDING=0 关）。
     """
     skw = search_kwargs or {}
+    refusal = question_scope.scope_refusal(question)
+    if refusal:
+        return refusal, [], question
     standalone = standalone or rewrite_followup(
         client, model, history or [], question)
+    refusal = question_scope.scope_refusal(standalone)
+    if refusal:
+        return refusal, [], standalone
     search_fn = _scoped_search(search_fn, standalone)
     hits = search_fn(standalone, top_k=TOP_K, **skw)
     text = _complete(client, model,
@@ -670,10 +703,59 @@ def _tool_rounds(call, messages, tools, execute, context):
     return ""
 
 
-def _agent_loop(client: OpenAI, search_fn, page_fn, standalone: str,
-                model: str, locked_year: int | None
-                ) -> tuple[str, list[dict], list[dict]]:
-    """工具调用循环；返回 (答案, 证据片段池, 工具调用轨迹)。"""
+OUTPUT_REPAIR_PROMPT = """你是贵州茅台年报问答助手。你刚才的输出不是面向用户的自然语言答案（可能是空正文或工具调用协议文本）。
+
+请只依据下面的年报片段，直接输出最终中文答案：
+1. 不要输出 <tool_call>、<function=...>、<parameter=...> 等工具调用语法或 JSON；
+2. 回答末尾标注出处，格式如：[来源: 2024年报 P8]；
+3. 数字必须与片段完全一致；若片段不足，只回答“根据年报内容无法回答该问题”。
+
+--- 年报片段 ---
+{context}
+--- 片段结束 ---
+
+问题：{question}
+
+最终回答：/no_think"""
+
+
+def _repair_invalid_output(client: OpenAI, model: str, standalone: str,
+                           hits: list[dict]) -> str:
+    fixed = _complete(
+        client, model,
+        OUTPUT_REPAIR_PROMPT.format(
+            context=build_context(hits) or "（无可用片段）",
+            question=standalone))
+    fixed = re.sub(r"^\s*修正后的回答[:：]\s*", "", fixed).strip()
+    if not fixed or output_guard.invalid_output_reason(fixed) is not None:
+        return ""
+    return fixed
+
+
+def _finalize_agent_output(client: OpenAI, model: str, text: str,
+                           standalone: str, hits: list[dict]
+                           ) -> tuple[str, dict]:
+    """Agent 最终输出守卫 + 数字接地校验，返回 (文本, 守卫记录)。"""
+    guard = {"violations": [], "degraded": False}
+    reason = output_guard.invalid_output_reason(text)
+    if reason:
+        guard["violations"].append(
+            f"输出守卫：检测到{output_guard.reason_label(reason)}")
+        repaired = _repair_invalid_output(client, model, standalone, hits)
+        if repaired:
+            text = repaired
+        else:
+            text = "无法回答：模型返回了无效的工具调用文本，请重试。"
+            guard["degraded"] = True
+            guard["violations"].append(
+                "输出守卫：重试后仍为无效输出，已降级为拒答")
+    text = _grounding_fix(client, model, text, hits)
+    return text, guard
+
+
+def _agent_run(client: OpenAI, search_fn, page_fn, standalone: str,
+               model: str, locked_year: int | None):
+    """共享 Agent 工具循环：逐条 yield step，最后 yield final 事件。"""
     def call(messages, **kwargs):
         return _agent_call(client, model, messages, **kwargs)
 
@@ -682,9 +764,10 @@ def _agent_loop(client: OpenAI, search_fn, page_fn, standalone: str,
 
     messages = [{"role": "system", "content": AGENT_SYSTEM_PROMPT},
                 {"role": "user", "content": standalone}]
-    steps = []
-    pool = {}
+    steps: list[dict] = []
+    pool: dict[str, dict] = {}
     rounds = _tool_rounds(call, messages, AGENT_TOOLS, execute, build_context)
+    final_text = ""
     while True:
         try:
             step, hits = next(rounds)
@@ -694,11 +777,26 @@ def _agent_loop(client: OpenAI, search_fn, page_fn, standalone: str,
         steps.append(step)
         for hit in hits:
             pool.setdefault(hit["id"], hit)
+        yield {"type": "step", "step": step, "hits": hits}
 
     if not final_text:  # 轮次用尽仍在调工具：撤掉 tools 强制收口作答
         final_text = call(messages).content or ""
-    hits = list(pool.values())
-    return _grounding_fix(client, model, final_text, hits), hits[:12], steps
+    yield {"type": "final", "text": final_text,
+           "hits": list(pool.values())[:12], "steps": steps}
+
+
+def _agent_loop(client: OpenAI, search_fn, page_fn, standalone: str,
+                model: str, locked_year: int | None
+                ) -> tuple[str, list[dict], list[dict], dict]:
+    """工具调用循环；返回 (答案, 证据片段池, 工具调用轨迹, 守卫记录)。"""
+    final = None
+    for event in _agent_run(client, search_fn, page_fn, standalone, model,
+                            locked_year):
+        if event["type"] == "final":
+            final = event
+    text, guard = _finalize_agent_output(
+        client, model, final["text"], standalone, final["hits"])
+    return text, final["hits"], final["steps"], guard
 
 
 def _report_question(client, model: str, history: list[dict], question: str) -> tuple[str, set[str]]:
@@ -957,9 +1055,13 @@ def answer_auto(client: OpenAI, search_fn, question: str, model: str,
     （“那2023年呢”改写后才看得出年份）。
     """
     skw = search_kwargs or {}
+    if question_scope.scope_refusal(question):
+        return _scope_guard_meta(question)
     if interim_reports.is_interim_question(question):
         return _answer_interim(question, skw.get("year"))
     standalone, companies = resolved_question or _report_question(client, model, history or [], question)
+    if question_scope.scope_refusal(standalone):
+        return _scope_guard_meta(question, standalone)
     if report_investigation.can_investigate(standalone, companies, skw.get("year")):
         return next(event["meta"] for event in _investigation_events(
             client, search_fn, question, standalone, model, next(iter(companies)), skw.get("year"),
@@ -976,9 +1078,9 @@ def answer_auto(client: OpenAI, search_fn, question: str, model: str,
     if force_agent or needs_agent(standalone):
         locked_year = skw.get("year")
         page_fn = get_page_reader()
-        text, hits, steps = _agent_loop(client, search_fn, page_fn,
-                                        standalone, model, locked_year)
-        return _agent_meta(question, standalone, text, hits, steps)
+        text, hits, steps, guard = _agent_loop(client, search_fn, page_fn,
+                                               standalone, model, locked_year)
+        return _agent_meta(question, standalone, text, hits, steps, guard)
     if structured_enabled():
         ans, hits = _structured_answer(client, search_fn, standalone, model, skw)
         return _structured_meta(question, standalone, ans, hits)
@@ -1005,6 +1107,11 @@ def answer_auto_stream(client: OpenAI, search_fn, question: str, model: str,
     agent 路径按工具轮次推送 status、最终答案整段返回——工具循环行为与
     评测过的 _agent_loop 完全一致，不为流式改动它（改了就得重新评测）。
     """
+    if question_scope.scope_refusal(question):
+        meta = _scope_guard_meta(question)
+        yield {"type": "delta", "text": meta["answer"]}
+        yield {"type": "done", "meta": meta}
+        return
     if interim_reports.is_interim_question(question):
         yield {"type": "status", "label": "查询中报合并现金流量表…"}
         meta = _answer_interim(question, (search_kwargs or {}).get("year"))
@@ -1013,6 +1120,11 @@ def answer_auto_stream(client: OpenAI, search_fn, question: str, model: str,
         return
     resolved = _report_question(client, model, history or [], question)
     standalone, companies = resolved
+    if question_scope.scope_refusal(standalone):
+        meta = _scope_guard_meta(question, standalone)
+        yield {"type": "delta", "text": meta["answer"]}
+        yield {"type": "done", "meta": meta}
+        return
     if report_investigation.can_investigate(standalone, companies, (search_kwargs or {}).get("year")):
         yield from _investigation_events(client, search_fn, question, standalone, model,
                                          next(iter(companies)), (search_kwargs or {}).get("year"))
@@ -1067,63 +1179,31 @@ def answer_auto_stream(client: OpenAI, search_fn, question: str, model: str,
     standalone, _ = resolved
     search_fn = _scoped_search(search_fn, standalone)
 
-    # ---- agent 路径：轮次状态 + 整段答案 ----
+    # ---- agent 路径：与 answer_auto 共用同一工具循环与输出守卫 ----
     if force_agent or needs_agent(standalone):
         yield emit("status", label="Agent 已拆解问题，开始工具调用…")
         locked_year = (search_kwargs or {}).get("year")
         page_fn = get_page_reader()
-        messages = [{"role": "system", "content": AGENT_SYSTEM_PROMPT},
-                    {"role": "user", "content": standalone}]
-        steps: list[dict] = []
-        pool: list[dict] = []
-        seen: set[str] = set()
-        text = ""
-        for _ in range(AGENT_MAX_ROUNDS):
-            msg = _agent_call(client, model, messages, tools=AGENT_TOOLS)
-            if not msg.tool_calls:
-                text = msg.content or ""
-                break
-            messages.append({
-                "role": "assistant", "content": msg.content or "",
-                "tool_calls": [{"id": tc.id, "type": "function",
-                                "function": {"name": tc.function.name,
-                                             "arguments": tc.function.arguments}}
-                               for tc in msg.tool_calls]})
-            for tc in msg.tool_calls:
-                name = tc.function.name
-                try:
-                    args = json.loads(tc.function.arguments or "{}")
-                    if not isinstance(args, dict):
-                        args = {}
-                except json.JSONDecodeError:
-                    args = {}
-                try:
-                    hits = _exec_tool(name, args, search_fn, page_fn,
-                                      locked_year)
-                except Exception:  # noqa: BLE001
-                    hits = []
-                steps.append({"tool": name, "args": args,
-                              "n_hits": len(hits)})
-                for h in hits:
-                    if h["id"] not in seen:
-                        seen.add(h["id"])
-                        pool.append(h)
-                arg_str = "、".join(f"{k}: {v}" for k, v in args.items())
-                yield emit("status", label=f"调用 {name}（{arg_str}），"
-                                           f"取回 {len(hits)} 个片段")
-                content = build_context(hits) or "（未检索到相关片段）"
-                messages.append({"role": "tool", "tool_call_id": tc.id,
-                                 "content": content})
-        if not text:
-            text = _agent_call(client, model, messages).content or ""
-        yield emit("status", label="数字接地校验…")
-        capped = pool[:12]
-        fixed = _grounding_fix(client, model, text, capped)
-        if fixed != text:
-            yield emit("replace", text=fixed)
-            text = fixed
-        yield emit("done", meta=_meta(question, standalone, text,
-                                      capped, "agent", steps))
+        final = None
+        for event in _agent_run(client, search_fn, page_fn, standalone,
+                                model, locked_year):
+            if event["type"] == "step":
+                step = event["step"]
+                arg_str = "、".join(f"{k}: {v}" for k, v in step["args"].items())
+                yield emit("status", label=f"调用 {step['tool']}（{arg_str}），"
+                                           f"取回 {step['n_hits']} 个片段")
+            else:
+                final = event
+        raw_text = final["text"]
+        capped = final["hits"]
+        steps = final["steps"]
+        yield emit("status", label="输出与数字接地校验…")
+        text, guard = _finalize_agent_output(
+            client, model, raw_text, standalone, capped)
+        if text != raw_text:
+            yield emit("replace", text=text)
+        yield emit("done", meta=_agent_meta(
+            question, standalone, text, capped, steps, guard))
         return
 
     # ---- 直通路径：逐 token 流式（E6/E8 语义与 _answer_core 一致）----
