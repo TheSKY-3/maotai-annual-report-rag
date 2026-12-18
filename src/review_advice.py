@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
+from src import concurrency
 from src.config import mimo_request_options
 
 
@@ -75,7 +76,8 @@ def generate(client, model: str, item: dict) -> dict:
         "evidence": evidence,
         "third_quarter_estimate": {"报告期间": "第三季度单季推算", "同比方向": _direction(quarter), **quarter},
     }
-    response = client.chat.completions.create(
+    response = concurrency.create_completion(
+        client,
         model=model,
         messages=[{"role": "system", "content": _PROMPT},
                   {"role": "user", "content": json.dumps(data, ensure_ascii=False)}],

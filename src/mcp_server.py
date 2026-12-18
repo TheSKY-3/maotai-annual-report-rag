@@ -78,21 +78,21 @@ def _get_search():
 
 def _resolve():
     """与 src/api.py 同一套后端解析：RAG_BASE_URL → DeepSeek Key → Ollama。"""
-    from openai import OpenAI
-
+    from src import concurrency
     from src.config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, GEN_MODEL,
                             OLLAMA_BASE_URL)
     # 显式 120s 超时：网络悬挂时快速报错，不让调用方干等默认的 600s
     if os.environ.get("RAG_BASE_URL"):
-        return (OpenAI(base_url=os.environ["RAG_BASE_URL"], timeout=120,
-                       api_key=os.environ.get("RAG_API_KEY", "ollama")),
+        return (concurrency.make_client(
+            os.environ["RAG_BASE_URL"],
+            os.environ.get("RAG_API_KEY", "ollama"), timeout=120),
                 os.environ.get("RAG_MODEL", GEN_MODEL))
     if os.environ.get("DEEPSEEK_API_KEY"):
-        return (OpenAI(base_url=DEEPSEEK_BASE_URL, timeout=120,
-                       api_key=os.environ["DEEPSEEK_API_KEY"]),
+        return (concurrency.make_client(
+            DEEPSEEK_BASE_URL, os.environ["DEEPSEEK_API_KEY"], timeout=120),
                 os.environ.get("RAG_MODEL", DEEPSEEK_MODEL))
-    return (OpenAI(base_url=OLLAMA_BASE_URL, timeout=120,
-                   api_key="ollama"), GEN_MODEL)
+    return (concurrency.make_client(OLLAMA_BASE_URL, "ollama", timeout=120),
+            GEN_MODEL)
 
 
 @mcp.tool()

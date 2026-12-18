@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from pypdf import PdfReader
 
-from src import interim_reports, peer_reports
+from src import concurrency, interim_reports, peer_reports
 from src.config import MIMO_MODEL, mimo_request_options
 
 
@@ -95,7 +95,8 @@ def retrieve(baseline: dict, topics: list[str]) -> list[dict]:
 
 
 def _complete(client, model: str, prompt: str, data: dict, response_model):
-    response = client.chat.completions.create(
+    response = concurrency.create_completion(
+        client,
         model=model, messages=[{"role": "system", "content": prompt},
                                {"role": "user", "content": json.dumps(data, ensure_ascii=False)}],
         response_format={"type": "json_object"}, max_tokens=3000 if model == MIMO_MODEL else 1800,

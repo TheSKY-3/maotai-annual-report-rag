@@ -21,7 +21,7 @@ import sys
 from openai import APIError, BadRequestError, OpenAI
 from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageFunctionToolCall
 
-from src import (binding, claims as structured_claims, interim_reports, metric_tools,
+from src import (binding, claims as structured_claims, concurrency, interim_reports, metric_tools,
                  numeric, output_guard, peer_cash_flow, peer_compare,
                  question_scope, report_investigation, report_scope, usage)
 from src.config import GEN_MODEL, OLLAMA_BASE_URL, RETRY_TOP_K, TOP_K, YEARS, mimo_request_options
@@ -131,7 +131,8 @@ def rewrite_followup(client: OpenAI, model: str, history: list[dict],
                  "content": FOLLOWUP_REWRITE_PROMPT.format(
                      history="\n".join(lines), question=question)}]
     try:
-        resp = client.chat.completions.create(
+        resp = concurrency.create_completion(
+            client,
             model=model, messages=messages,
             temperature=0.0, max_tokens=900, **mimo_request_options(model))
         usage.record(resp)
@@ -139,7 +140,8 @@ def rewrite_followup(client: OpenAI, model: str, history: list[dict],
         if not out:
             # 思考模式偶发未被 /no_think 关闭：配额被思考吃尽导致正文为空，
             # 翻倍配额重试一次（E5 语境句生成时已验证该现象）
-            resp = client.chat.completions.create(
+            resp = concurrency.create_completion(
+                client,
                 model=model, messages=messages,
                 temperature=0.0, max_tokens=1800, **mimo_request_options(model))
             usage.record(resp)
@@ -177,12 +179,15 @@ def _scoped_search(search_fn, question: str):
     页码直达走 page_fn，不经此包装，用户显式意图不受影响。
     """
     def wrapped(query, **kw):
-        return report_scope.filter_default_scope(search_fn(query, **kw), question)
+        with concurrency.slot("retrieve"):
+            hits = search_fn(query, **kw)
+        return report_scope.filter_default_scope(hits, question)
     return wrapped
 
 
 def _complete(client: OpenAI, model: str, prompt: str) -> str:
-    resp = client.chat.completions.create(
+    resp = concurrency.create_completion(
+        client,
         model=model,
         messages=[{"role": "user", "content": prompt}],
         temperature=0.1,
@@ -192,7 +197,8 @@ def _complete(client: OpenAI, model: str, prompt: str) -> str:
     usage.record(resp)
     text = resp.choices[0].message.content or ""
     if not text.strip():
-        resp = client.chat.completions.create(
+        resp = concurrency.create_completion(
+            client,
             model=model,
             messages=[{"role": "user", "content": prompt}],
             temperature=0.1,
@@ -685,13 +691,15 @@ def _agent_call(client: OpenAI, model: str, messages, *, max_tokens=900, tempera
     """agent 单轮调用。思考模式必须显式关闭：与 tools 同用时不回传
     reasoning_content 会直接 400（官方文档），也顺带避开思考吃配额
     导致正文为空的老坑；空正文翻倍配额重试一次（项目红线口径）。"""
-    resp = client.chat.completions.create(
+    resp = concurrency.create_completion(
+        client,
         model=model, messages=messages, temperature=temperature,
         max_tokens=max_tokens, extra_body={"thinking": {"type": "disabled"}}, **kw)
     usage.record(resp)
     msg = resp.choices[0].message
     if not (msg.content or "").strip() and not msg.tool_calls:
-        resp = client.chat.completions.create(
+        resp = concurrency.create_completion(
+            client,
             model=model, messages=messages, temperature=temperature,
             max_tokens=max_tokens * 2,
             extra_body={"thinking": {"type": "disabled"}}, **kw)
@@ -917,8 +925,9 @@ def _answer_wuliangye(client, question: str, standalone: str, model: str,
 
     def search(query, top_k=TOP_K):
         # 每个请求年份各取证据，避免会计表的比较列挤掉另一份年报。
-        results = [search_wuliangye(query, year=year, top_k=top_k // len(years))
-                   for year in years]
+        with concurrency.slot("retrieve"):
+            results = [search_wuliangye(query, year=year, top_k=top_k // len(years))
+                       for year in years]
         return [hit for hits in results for hit in hits] if all(results) else []
 
     ans, hits = _structured_answer(client, search, standalone, model, {})
@@ -1049,7 +1058,8 @@ def _investigation_events(client, search_fn, question, standalone, model, code, 
 
     def search(query):
         if code == WULIANGYE_CODE:
-            return search_wuliangye(query, year=year, top_k=10)
+            with concurrency.slot("retrieve"):
+                return search_wuliangye(query, year=year, top_k=10)
         return _scoped_search(search_fn, standalone)(query, year=year, top_k=10)
 
     def call(system, prompt):
@@ -1248,24 +1258,33 @@ def answer_auto_stream(client: OpenAI, search_fn, question: str, model: str,
                       **mimo_request_options(model))
         if max_tokens:
             kwargs["max_tokens"] = max_tokens
+
+        def _iter_chunks(stream_kwargs):
+            with concurrency.llm_stream(client, **stream_kwargs) as stream:
+                for chunk in stream:
+                    u = getattr(chunk, "usage", None)
+                    if u is not None:
+                        usage.record(
+                            prompt_tokens=int(getattr(u, "prompt_tokens", 0) or 0),
+                            completion_tokens=int(
+                                getattr(u, "completion_tokens", 0) or 0))
+                    if chunk.choices:
+                        d = chunk.choices[0].delta.content
+                        if d:
+                            yield d
+
         try:
-            stream = client.chat.completions.create(**kwargs)
+            for d in _iter_chunks(kwargs):
+                collected.append(d)
+                yield emit("delta", text=d)
         except BadRequestError:
             # 兼容不支持 stream_options 的 OpenAI 兼容端点：去掉后重试一次。
-            kwargs.pop("stream_options", None)
-            stream = client.chat.completions.create(**kwargs)
-        for chunk in stream:
-            u = getattr(chunk, "usage", None)
-            if u is not None:
-                usage.record(
-                    prompt_tokens=int(getattr(u, "prompt_tokens", 0) or 0),
-                    completion_tokens=int(
-                        getattr(u, "completion_tokens", 0) or 0))
-            if chunk.choices:
-                d = chunk.choices[0].delta.content
-                if d:
-                    collected.append(d)
-                    yield emit("delta", text=d)
+            if "stream_options" not in kwargs:
+                raise
+            kwargs.pop("stream_options")
+            for d in _iter_chunks(kwargs):
+                collected.append(d)
+                yield emit("delta", text=d)
         return "".join(collected)
 
     standalone, _ = resolved
@@ -1338,7 +1357,7 @@ def answer_auto_stream(client: OpenAI, search_fn, question: str, model: str,
 def main() -> None:
     model = os.environ.get("RAG_MODEL", GEN_MODEL)
     base_url = os.environ.get("RAG_BASE_URL", OLLAMA_BASE_URL)
-    client = OpenAI(base_url=base_url, api_key="ollama")
+    client = concurrency.make_client(base_url, "ollama")
     search_fn = get_search()
 
     questions = sys.argv[1:] or None

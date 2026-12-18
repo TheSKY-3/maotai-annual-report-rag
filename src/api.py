@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from dataclasses import asdict
@@ -29,12 +30,12 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from openai import APIConnectionError, APIError, AuthenticationError, OpenAI
+from openai import APIConnectionError, APIError, APITimeoutError, AuthenticationError, OpenAI
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from src import (
-    cash_flow_followups, cite_locate, cost, forecast_evidence, forecast_reviews, interim_reports, metric_tools,
+    cash_flow_followups, cite_locate, concurrency, cost, forecast_evidence, forecast_reviews, interim_reports, metric_tools,
     numeric, peer_cash_flow, peer_compare, report_investigation, review_advice, scenario_advice, scenario_analysis, usage,
 )
 from src.config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, GEN_MODEL,
@@ -59,6 +60,7 @@ app.add_middleware(
 )
 
 _search_fn = None
+_search_lock = threading.Lock()
 _MIMO_KEY_FILE = PROJECT / "data" / "db" / "mimo_api.key"
 ModelBackend = Literal["cloud", "ollama", "mimo"]
 
@@ -90,7 +92,9 @@ def _get_search():
     """惰性加载检索器（BGE + 索引，首次约几秒，之后复用）。"""
     global _search_fn
     if _search_fn is None:
-        _search_fn = get_search()
+        with _search_lock:
+            if _search_fn is None:
+                _search_fn = get_search()
     return _search_fn
 
 
@@ -285,34 +289,48 @@ def _resolve(api_key: str | None, model: str | None,
         key = _mimo_key()
         if not key:
             raise HTTPException(422, "请在服务端配置 MIMO_API_KEY 或 data/db/mimo_api.key。")
-        return OpenAI(base_url=MIMO_BASE_URL, api_key=key), MIMO_MODEL
+        return concurrency.make_client(MIMO_BASE_URL, key), MIMO_MODEL
     if backend == "ollama":  # 界面显式选本地：无视云端 Key
-        return (OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama"),
+        return (concurrency.make_client(OLLAMA_BASE_URL, "ollama"),
                 model or GEN_MODEL)
     if backend == "cloud":  # 显式选云端：与 Streamlit 侧边栏同语义
         key = api_key or os.environ.get("DEEPSEEK_API_KEY", "") or "missing"
-        return (OpenAI(base_url=DEEPSEEK_BASE_URL, api_key=key),
+        return (concurrency.make_client(DEEPSEEK_BASE_URL, key),
                 model or os.environ.get("RAG_MODEL", DEEPSEEK_MODEL))
     env_key = os.environ.get("DEEPSEEK_API_KEY", "")
     env_base = os.environ.get("RAG_BASE_URL", "")
     if api_key:  # 请求自带 Key：强制云端 DeepSeek
-        return (OpenAI(base_url=DEEPSEEK_BASE_URL, api_key=api_key),
+        return (concurrency.make_client(DEEPSEEK_BASE_URL, api_key),
                 model or os.environ.get("RAG_MODEL", DEEPSEEK_MODEL))
     if env_base:
-        return (OpenAI(base_url=env_base,
-                       api_key=os.environ.get("RAG_API_KEY", "ollama")),
+        return (concurrency.make_client(
+            env_base, os.environ.get("RAG_API_KEY", "ollama")),
                 model or os.environ.get("RAG_MODEL", GEN_MODEL))
     if key := _mimo_key():
-        return OpenAI(base_url=MIMO_BASE_URL, api_key=key), MIMO_MODEL
+        return concurrency.make_client(MIMO_BASE_URL, key), MIMO_MODEL
     if env_key:
-        return (OpenAI(base_url=DEEPSEEK_BASE_URL, api_key=env_key),
+        return (concurrency.make_client(DEEPSEEK_BASE_URL, env_key),
                 model or os.environ.get("RAG_MODEL", DEEPSEEK_MODEL))
-    return OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama"), model or GEN_MODEL
+    return concurrency.make_client(OLLAMA_BASE_URL, "ollama"), model or GEN_MODEL
 
 
 # 阶段3 公网预备护栏：未设环境变量时完全开放（本地开发行为不变）。
 # 限流为单进程内存桶；多 worker 部署需换共享存储（Redis 等），此处不做。
 RATE_BUCKETS: dict[str, list[float]] = {}
+
+
+@app.exception_handler(concurrency.OverloadedError)
+async def _overloaded_handler(request: Request,
+                             exc: concurrency.OverloadedError) -> JSONResponse:
+    return JSONResponse(
+        status_code=429, content={"detail": str(exc)},
+        headers={"Retry-After": str(exc.retry_after)})
+
+
+@app.exception_handler(concurrency.RequestTimeoutError)
+async def _timeout_handler(request: Request,
+                           exc: concurrency.RequestTimeoutError) -> JSONResponse:
+    return JSONResponse(status_code=504, content={"detail": str(exc)})
 
 
 def _guard(request: Request) -> None:
@@ -739,7 +757,8 @@ def draft_cash_flow_advice(item_id: str, req: FollowupAdviceRequest,
         if req.backend == "cloud" and not (key or os.environ.get("DEEPSEEK_API_KEY")):
             raise HTTPException(422, "请在侧栏填写 DeepSeek API Key，或选择本地 Ollama。")
         client, model = _resolve(key, None, req.backend)
-        draft = review_advice.generate(client, model, item)
+        with concurrency.deadline():
+            draft = review_advice.generate(client, model, item)
         cash_flow_followups.item_for_review(sid, item_id, req.report_id)
         return draft
     except cash_flow_followups.NotFound as error:
@@ -858,7 +877,8 @@ def analyze_scenarios(req: ScenarioAdviceRequest, _=Depends(_guard)):
         raise HTTPException(422, "请填写 DeepSeek API Key，或选择本地 Ollama。")
     try:
         client, model = _resolve(key, None, req.backend)
-        result = scenario_advice.generate(client, model, calculation)
+        with concurrency.deadline():
+            result = scenario_advice.generate(client, model, calculation)
     except AuthenticationError as error:
         raise HTTPException(502, "模型服务未通过认证，请检查 API Key。") from error
     except APIConnectionError as error:
@@ -889,7 +909,7 @@ def ask(req: AskRequest, _=Depends(_guard),
     bucket = None
     fus: list[str] = []
     try:
-        with usage.collect() as bucket:
+        with usage.collect() as bucket, concurrency.deadline():
             meta = chart or answer_auto(
                 client, None if interim else _get_search(), req.question, model,
                 search_kwargs={"year": req.year} if req.year is not None else None,
@@ -901,6 +921,21 @@ def ask(req: AskRequest, _=Depends(_guard),
             # 追问建议也算这次请求的开销，必须在 collect 块内生成
             if not meta.get("refused") and meta.get("route") not in _WITHOUT_FOLLOWUPS:
                 fus = gen_followups(client, model, req.question, meta["answer"])
+    except concurrency.OverloadedError as e:
+        _log_ask(request_id=request_id, status=429, started=started,
+                 model=model, bucket=bucket, error=str(e),
+                 year=req.year, agent=req.agent,
+                 question_chars=len(req.question))
+        raise HTTPException(
+            429, str(e), headers={"Retry-After": str(e.retry_after)}) from e
+    except (concurrency.RequestTimeoutError, APITimeoutError) as e:
+        message = (str(e) if isinstance(e, concurrency.RequestTimeoutError)
+                   else "模型服务响应超时，请稍后重试")
+        _log_ask(request_id=request_id, status=504, started=started,
+                 model=model, bucket=bucket, error=message,
+                 year=req.year, agent=req.agent,
+                 question_chars=len(req.question))
+        raise HTTPException(504, message) from e
     except Exception as e:  # noqa: BLE001
         _log_ask(request_id=request_id, status=502, started=started,
                  model=model, bucket=bucket, error=str(e),
@@ -968,8 +1003,9 @@ def ask_stream(req: AskRequest, request: Request = None,
         # 生成器里设置的桶在 yield 后就丢了，usage 会恒为 0。
         bucket = None
         logged = False
+        it = None
         try:
-            with usage.collect() as bucket:
+            with usage.collect() as bucket, concurrency.deadline():
                 if chart:
                     it = iter(({"type": "delta", "text": chart["answer"]}, {"type": "done", "meta": chart}))
                 else:
@@ -1016,6 +1052,22 @@ def ask_stream(req: AskRequest, request: Request = None,
                         logged = True
                     yield (f"event: {ev['type']}\n"
                            f"data: {json.dumps(ev, ensure_ascii=False)}\n\n")
+        except (concurrency.OverloadedError, concurrency.RequestTimeoutError,
+                APITimeoutError) as e:
+            if isinstance(e, concurrency.OverloadedError):
+                status, message = 429, str(e)
+            elif isinstance(e, concurrency.RequestTimeoutError):
+                status, message = 504, str(e)
+            else:
+                status, message = 504, "模型服务响应超时，请稍后重试"
+            if not logged:
+                _log_ask(request_id=request_id, status=status,
+                         started=started, model=model, bucket=bucket,
+                         error=message, year=req.year, agent=req.agent,
+                         question_chars=len(req.question))
+                logged = True
+            yield (f"event: error\n"
+                   f"data: {json.dumps({'message': message}, ensure_ascii=False)}\n\n")
         except Exception as e:  # noqa: BLE001
             if not logged:
                 _log_ask(request_id=request_id, status="error",
@@ -1028,6 +1080,13 @@ def ask_stream(req: AskRequest, request: Request = None,
         finally:
             # 客户端在 done 前断开时生成器被关闭，except 接不到 GeneratorExit，
             # 用 finally 补一条 aborted 日志，保证“一请求一日志”。
+            if it is not None:
+                close = getattr(it, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001
+                        pass
             if not logged:
                 _log_ask(request_id=request_id, status="aborted",
                          started=started, model=model, bucket=bucket,

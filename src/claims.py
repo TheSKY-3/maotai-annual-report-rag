@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from src import binding, calc, numeric, usage
+from src import binding, calc, concurrency, numeric, usage
 from src.config import YEARS
 from src.peer_reports import MOUTAI_CODE, citation_label
 
@@ -347,7 +347,8 @@ def _usage_of(resp) -> tuple[dict, int]:
 
 
 def _call(client, model: str, messages: list[dict], max_tokens: int):
-    resp = client.chat.completions.create(
+    resp = concurrency.create_completion(
+        client,
         model=model, messages=messages,
         temperature=0,          # 结构化生成要可复现，关掉采样随机性
         response_format={"type": "json_object"},

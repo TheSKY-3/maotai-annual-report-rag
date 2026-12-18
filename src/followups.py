@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from src import usage
+from src import concurrency, usage
 from src.config import mimo_request_options
 
 FOLLOWUP_PROMPT = """根据刚才的问题和回答，提出3个用户接下来最可能想问的后续问题。
@@ -21,11 +21,13 @@ def gen_followups(client, model: str, question: str, answer: str) -> list[str]:
         messages = [{"role": "user",
                      "content": FOLLOWUP_PROMPT.format(
                          q=question, a=answer[:400])}]
-        resp = client.chat.completions.create(
+        resp = concurrency.create_completion(
+            client,
             model=model,
             messages=messages,
             temperature=0.3,
             max_tokens=900,
+            timeout=15,
             **mimo_request_options(model),
         )
         usage.record(resp)
@@ -33,11 +35,13 @@ def gen_followups(client, model: str, question: str, answer: str) -> list[str]:
         if not raw.strip():
             # 思考模式偶发未被 /no_think 关闭：配额被思考吃尽导致正文为空，
             # 翻倍配额重试一次（与 E5 语境句生成同源现象）
-            resp = client.chat.completions.create(
+            resp = concurrency.create_completion(
+                client,
                 model=model,
                 messages=messages,
                 temperature=0.3,
                 max_tokens=1800,
+                timeout=15,
                 **mimo_request_options(model),
             )
             usage.record(resp)

@@ -623,6 +623,12 @@ python scripts/stat_significance.py \
   Windows 启动项冷启动复验通过（WSL 用户 systemd 总线缺失，改监督进程路线，
   systemd 单元文件保留作真服务器备选）。17 条踩坑记录（现象/根因/处置/状态）
   见 [docs/deploy_local_linux.md](docs/deploy_local_linux.md)。
+- **工程化补强（2026-12-18）**：模型与检索分别加并发闸门
+  （`RAG_LLM_MAX_CONCURRENCY` 默认 4、`RAG_RETRIEVE_MAX_CONCURRENCY` 默认 2、
+  `RAG_GATE_WAIT_SECONDS` 默认 3s），超限返回 429 或 SSE error；模型调用统一
+  超时与有限重试（`RAG_LLM_TIMEOUT` 默认 60s、`RAG_LLM_MAX_RETRIES` 默认 1），
+  整次问答总时限 `RAG_ASK_TIMEOUT` 默认 120s（超时 504）；流式断开时关闭上游
+  生成器并释放闸门。18 条 pytest 用假慢模型与本地慢 HTTP 服务验证，不调真实 API。
 
 ### 留出集验证（2026-11-11）
 

@@ -19,7 +19,7 @@ import re
 import streamlit as st
 from openai import OpenAI
 
-from src import cite_locate, claims, followups, peer_cash_flow, report_investigation
+from src import cite_locate, claims, concurrency, followups, peer_cash_flow, report_investigation
 from src.ask import answer_auto, answer_auto_stream
 from src.config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, GEN_MODEL,
                         OLLAMA_BASE_URL, PROJECT, YEARS)
@@ -448,12 +448,12 @@ def get_retriever():
 def _resolve_backend() -> tuple[OpenAI, str]:
     """按侧边栏选择组装客户端与模型名。"""
     if st.session_state.get("backend") == "本地 Ollama":
-        return OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama"), GEN_MODEL
+        return concurrency.make_client(OLLAMA_BASE_URL, "ollama"), GEN_MODEL
     key = (st.session_state.get("byo_key") or "").strip() \
         or os.environ.get("DEEPSEEK_API_KEY", "") \
         or os.environ.get("RAG_API_KEY", "")
     model = os.environ.get("RAG_MODEL", DEEPSEEK_MODEL)
-    return OpenAI(base_url=DEEPSEEK_BASE_URL, api_key=key or "missing"), model
+    return concurrency.make_client(DEEPSEEK_BASE_URL, key or "missing"), model
 
 
 def generate(question: str, year: int | None = None,
