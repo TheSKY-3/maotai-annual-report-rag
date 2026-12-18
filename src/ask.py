@@ -21,7 +21,7 @@ import sys
 from openai import APIError, BadRequestError, OpenAI
 from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageFunctionToolCall
 
-from src import (claims as structured_claims, interim_reports, metric_tools,
+from src import (binding, claims as structured_claims, interim_reports, metric_tools,
                  numeric, output_guard, peer_cash_flow, peer_compare,
                  question_scope, report_investigation, report_scope, usage)
 from src.config import GEN_MODEL, OLLAMA_BASE_URL, RETRY_TOP_K, TOP_K, YEARS, mimo_request_options
@@ -39,6 +39,7 @@ PROMPT_TEMPLATE = """你是贵州茅台年报问答助手。请仅根据下面�
 4. 财务数据默认合并报表口径、优先正文经营情况披露：标注“母公司报表”的片段，除非问题明确问母公司，否则不用其数字；标注“报表附注”的片段与正文数字不一致时，优先正文。
 5. 表格的“合计”“小计”“总计”行通常在表格末行，是各分项的汇总值；问到合计/总额/共计时，取该行数字作答，不要因分项已列出就拒答合计。
 6. 折旧/摊销类问题须核对表格的资产类别表头：固定资产、使用权资产、投资性房地产、无形资产是不同资产，各自的“累计折旧/本期增加/计提”数字不可混用；问固定资产折旧取“固定资产”附注表的计提数，不得用“使用权资产”等其他资产表的折旧数。
+7. 只使用问题指定主体与年份的片段；问“某集团/股东持股比例”但未指明标的时，默认指持有本公司（贵州茅台），不得用其持有银行等其他公司的比例作答。
 
 --- 年报片段 ---
 {context}
@@ -58,6 +59,7 @@ RETRY_PROMPT_TEMPLATE = """你是贵州茅台年报问答助手。请仅根据�
 5. 财务数据默认合并报表口径、优先正文经营情况披露：标注“母公司报表”的片段，除非问题明确问母公司，否则不用其数字；标注“报表附注”的片段与正文数字不一致时，优先正文。
 6. 表格的“合计”“小计”“总计”行通常在表格末行，是各分项的汇总值；问到合计/总额/共计时，取该行数字作答，不要因分项已列出就拒答合计。
 7. 折旧/摊销类问题须核对表格的资产类别表头：固定资产、使用权资产、投资性房地产、无形资产是不同资产，各自的“累计折旧/本期增加/计提”数字不可混用；问固定资产折旧取“固定资产”附注表的计提数，不得用“使用权资产”等其他资产表的折旧数。
+8. 只使用问题指定主体与年份的片段；问“某集团/股东持股比例”但未指明标的时，默认指持有本公司（贵州茅台），不得用其持有银行等其他公司的比例作答。
 
 --- 年报片段 ---
 {context}
@@ -249,24 +251,42 @@ def _scope_guard_meta(question: str, standalone: str | None = None) -> dict | No
     return meta
 
 
+def _binding_guard_meta(question: str, standalone: str | None = None,
+                        selected_year: int | None = None) -> dict | None:
+    text = binding.clarification(standalone or question, selected_year)
+    if text is None:
+        return None
+    meta = _meta(question, standalone or question, text, [], "binding_guard")
+    meta.update({"structured": False, "citations": [], "violations": [],
+                 "degraded": False})
+    return meta
+
+
 def _structured_answer(client: OpenAI, search_fn, standalone: str,
                        model: str, skw: dict
                        ) -> tuple[structured_claims.StructuredAnswer, list[dict]]:
     """检索 + 结构化生成；拒答时扩检索重试一次（与 E6 语义对齐）。"""
     is_wuliangye = WULIANGYE_CODE in mentioned_companies(standalone)
+    bnd = binding.detect(standalone, skw.get("year"))
     direct = [] if is_wuliangye else _moutai_revenue_evidence(standalone, skw.get("year"))
     hits = direct or search_fn(standalone, top_k=TOP_K, **skw)
+    hits, _ = binding.filter_hits(hits, bnd)
     if not hits and is_wuliangye:
         return structured_claims.StructuredAnswer(
             refused=True, text="根据五粮液年报内容无法回答该问题。"), []
     if not direct:
-        hits = hits + structured_claims.adjacent_page_hits(hits)
+        adjacent, _ = binding.filter_hits(
+            structured_claims.adjacent_page_hits(hits), bnd)
+        hits = hits + adjacent
     ev = structured_claims.build_evidence(hits)
     pages = structured_claims.page_map()
     ans = structured_claims.generate(client, model, standalone, ev, pages=pages)
     if ans.refused and retry_enabled():
         more = search_fn(standalone, top_k=RETRY_TOP_K, **skw)
-        more = more + structured_claims.adjacent_page_hits(more)
+        more, _ = binding.filter_hits(more, bnd)
+        more_adj, _ = binding.filter_hits(
+            structured_claims.adjacent_page_hits(more), bnd)
+        more = more + more_adj
         ans2 = structured_claims.generate(
             client, model, standalone, structured_claims.build_evidence(more),
             pages=pages)
@@ -377,7 +397,17 @@ def _answer_core(client: OpenAI, search_fn, question: str, model: str,
     refusal = question_scope.scope_refusal(standalone)
     if refusal:
         return refusal, [], standalone
+    guard = binding.clarification(standalone, skw.get("year"))
+    if guard:
+        return guard, [], standalone
+    bnd = binding.detect(standalone, skw.get("year"))
     search_fn = _scoped_search(search_fn, standalone)
+    scoped_fn = search_fn
+
+    def search_fn(query, **kw):
+        kept, _ = binding.filter_hits(scoped_fn(query, **kw), bnd)
+        return kept
+
     hits = search_fn(standalone, top_k=TOP_K, **skw)
     text = _complete(client, model,
                      PROMPT_TEMPLATE.format(context=build_context(hits),
@@ -471,7 +501,8 @@ AGENT_SYSTEM_PROMPT = """你是贵州茅台年报问答助手，可以通过工�
 3. 若工具返回的片段都不足以回答，只回答“根据年报内容无法回答该问题”，不要编造，也不要标注来源。
 4. 财务数据默认合并报表口径、优先正文经营情况披露：标注“母公司报表”的片段，除非问题明确问母公司，否则不用其数字；标注“报表附注”的片段与正文数字不一致时，优先正文。
 5. 表格的“合计”“小计”“总计”行通常在表格末行，是各分项的汇总值；问到合计/总额/共计时，取该行数字作答，不要因分项已列出就拒答合计。
-6. 折旧/摊销类问题须核对表格的资产类别表头：固定资产、使用权资产、投资性房地产、无形资产是不同资产，各自的“累计折旧/本期增加/计提”数字不可混用；问固定资产折旧取“固定资产”附注表的计提数，不得用“使用权资产”等其他资产表的折旧数。"""
+6. 折旧/摊销类问题须核对表格的资产类别表头：固定资产、使用权资产、投资性房地产、无形资产是不同资产，各自的“累计折旧/本期增加/计提”数字不可混用；问固定资产折旧取“固定资产”附注表的计提数，不得用“使用权资产”等其他资产表的折旧数。
+7. 只使用问题指定主体与年份的片段；问“某集团/股东持股比例”但未指明标的时，默认指持有本公司（贵州茅台），不得用其持有银行等其他公司的比例作答。"""
 
 
 def _tool_schema(name: str, description: str, properties: dict,
@@ -732,10 +763,42 @@ def _repair_invalid_output(client: OpenAI, model: str, standalone: str,
     return fixed
 
 
+BINDING_REPAIR_PROMPT = """你是贵州茅台年报问答助手。你刚才的回答主体或对象绑定有误：{issue}
+
+请只依据下面的年报片段修正回答：
+1. 只使用问题指定主体与年份的片段；
+2. 问“某集团/股东持股比例”但未指明标的时，默认指持有本公司（贵州茅台），不要用其持有银行等其他公司的比例代替；
+3. 若片段中确实没有对应数据，只回答“根据年报内容无法回答该问题”；
+4. 保持出处标注格式 [来源: 2024年报 P8]。
+
+--- 年报片段 ---
+{context}
+--- 片段结束 ---
+
+问题：{question}
+
+修正后的回答：/no_think"""
+
+
+def _repair_binding(client: OpenAI, model: str, standalone: str,
+                    hits: list[dict], issue: str) -> str:
+    fixed = _complete(
+        client, model,
+        BINDING_REPAIR_PROMPT.format(
+            issue=issue, context=build_context(hits) or "（无可用片段）",
+            question=standalone))
+    fixed = re.sub(r"^\s*修正后的回答[:：]\s*", "", fixed).strip()
+    if not fixed or output_guard.invalid_output_reason(fixed) is not None:
+        return ""
+    if binding.holding_object_issue(standalone, fixed):
+        return ""
+    return fixed
+
+
 def _finalize_agent_output(client: OpenAI, model: str, text: str,
                            standalone: str, hits: list[dict]
                            ) -> tuple[str, dict]:
-    """Agent 最终输出守卫 + 数字接地校验，返回 (文本, 守卫记录)。"""
+    """Agent 最终输出守卫 + 主体/期间绑定 + 数字接地校验。"""
     guard = {"violations": [], "degraded": False}
     reason = output_guard.invalid_output_reason(text)
     if reason:
@@ -749,6 +812,16 @@ def _finalize_agent_output(client: OpenAI, model: str, text: str,
             guard["degraded"] = True
             guard["violations"].append(
                 "输出守卫：重试后仍为无效输出，已降级为拒答")
+    conflict = binding.holding_object_issue(standalone, text)
+    if conflict:
+        guard["violations"].append(f"主体绑定：{conflict}")
+        repaired = _repair_binding(client, model, standalone, hits, conflict)
+        if repaired:
+            text = repaired
+        else:
+            text = f"无法回答：{conflict}。"
+            guard["degraded"] = True
+            guard["violations"].append("主体绑定：重试后仍不匹配，已降级为拒答")
     text = _grounding_fix(client, model, text, hits)
     return text, guard
 
@@ -756,11 +829,19 @@ def _finalize_agent_output(client: OpenAI, model: str, text: str,
 def _agent_run(client: OpenAI, search_fn, page_fn, standalone: str,
                model: str, locked_year: int | None):
     """共享 Agent 工具循环：逐条 yield step，最后 yield final 事件。"""
+    bnd = binding.detect(standalone, locked_year)
+    binding_violations: list[str] = []
+
     def call(messages, **kwargs):
         return _agent_call(client, model, messages, **kwargs)
 
     def execute(name, args):
-        return _exec_tool(name, args, search_fn, page_fn, locked_year)
+        hits = _exec_tool(name, args, search_fn, page_fn, locked_year)
+        kept, issues = binding.filter_hits(hits, bnd)
+        for issue in issues:
+            if issue not in binding_violations:
+                binding_violations.append(issue)
+        return kept
 
     messages = [{"role": "system", "content": AGENT_SYSTEM_PROMPT},
                 {"role": "user", "content": standalone}]
@@ -782,7 +863,8 @@ def _agent_run(client: OpenAI, search_fn, page_fn, standalone: str,
     if not final_text:  # 轮次用尽仍在调工具：撤掉 tools 强制收口作答
         final_text = call(messages).content or ""
     yield {"type": "final", "text": final_text,
-           "hits": list(pool.values())[:12], "steps": steps}
+           "hits": list(pool.values())[:12], "steps": steps,
+           "binding_violations": binding_violations}
 
 
 def _agent_loop(client: OpenAI, search_fn, page_fn, standalone: str,
@@ -796,6 +878,7 @@ def _agent_loop(client: OpenAI, search_fn, page_fn, standalone: str,
             final = event
     text, guard = _finalize_agent_output(
         client, model, final["text"], standalone, final["hits"])
+    guard["violations"] = list(final.get("binding_violations") or []) + guard["violations"]
     return text, final["hits"], final["steps"], guard
 
 
@@ -1062,6 +1145,9 @@ def answer_auto(client: OpenAI, search_fn, question: str, model: str,
     standalone, companies = resolved_question or _report_question(client, model, history or [], question)
     if question_scope.scope_refusal(standalone):
         return _scope_guard_meta(question, standalone)
+    guard_meta = _binding_guard_meta(question, standalone, skw.get("year"))
+    if guard_meta:
+        return guard_meta
     if report_investigation.can_investigate(standalone, companies, skw.get("year")):
         return next(event["meta"] for event in _investigation_events(
             client, search_fn, question, standalone, model, next(iter(companies)), skw.get("year"),
@@ -1124,6 +1210,12 @@ def answer_auto_stream(client: OpenAI, search_fn, question: str, model: str,
         meta = _scope_guard_meta(question, standalone)
         yield {"type": "delta", "text": meta["answer"]}
         yield {"type": "done", "meta": meta}
+        return
+    guard_meta = _binding_guard_meta(
+        question, standalone, (search_kwargs or {}).get("year"))
+    if guard_meta:
+        yield {"type": "delta", "text": guard_meta["answer"]}
+        yield {"type": "done", "meta": guard_meta}
         return
     if report_investigation.can_investigate(standalone, companies, (search_kwargs or {}).get("year")):
         yield from _investigation_events(client, search_fn, question, standalone, model,
@@ -1200,6 +1292,8 @@ def answer_auto_stream(client: OpenAI, search_fn, question: str, model: str,
         yield emit("status", label="输出与数字接地校验…")
         text, guard = _finalize_agent_output(
             client, model, raw_text, standalone, capped)
+        guard["violations"] = (
+            list(final.get("binding_violations") or []) + guard["violations"])
         if text != raw_text:
             yield emit("replace", text=text)
         yield emit("done", meta=_agent_meta(
@@ -1208,8 +1302,10 @@ def answer_auto_stream(client: OpenAI, search_fn, question: str, model: str,
 
     # ---- 直通路径：逐 token 流式（E6/E8 语义与 _answer_core 一致）----
     skw = search_kwargs or {}
+    bnd = binding.detect(standalone, skw.get("year"))
     yield emit("status", label="检索年报…")
     hits = search_fn(standalone, top_k=TOP_K, **skw)
+    hits, _ = binding.filter_hits(hits, bnd)
     yield emit("status", label=f"检索到 {len(hits)} 个片段，开始生成…")
     prompt = PROMPT_TEMPLATE.format(context=build_context(hits),
                                     question=standalone)
@@ -1221,6 +1317,7 @@ def answer_auto_stream(client: OpenAI, search_fn, question: str, model: str,
     if retry_enabled() and REFUSE_RE.search(text):
         yield emit("status", label="首轮疑似拒答，扩充检索重问一次…")
         more = search_fn(standalone, top_k=RETRY_TOP_K, **skw)
+        more, _ = binding.filter_hits(more, bnd)
         retry_prompt = RETRY_PROMPT_TEMPLATE.format(
             context=build_context(more), question=standalone)
         retry_text = yield from _stream_call(retry_prompt)

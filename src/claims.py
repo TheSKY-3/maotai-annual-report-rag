@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from src import calc, numeric, usage
+from src import binding, calc, numeric, usage
 from src.config import YEARS
 from src.peer_reports import MOUTAI_CODE, citation_label
 
@@ -43,7 +43,8 @@ JSON 结构：
 6. 只输出 JSON，不要解释、不要 Markdown 代码块；
 7. 问题里有多个问点时，每个问点至少给一条 claim（宁可多一条，不要漏问）。
 8. 表格的“合计”“小计”“总计”行通常在表格末行，是各分项的汇总值；问到合计/总额/共计时，取该行数字作答，不要因分项已列出就拒答合计。
-9. 折旧/摊销类问题须核对表格的资产类别表头：固定资产、使用权资产、投资性房地产、无形资产是不同资产，各自的“累计折旧/本期增加/计提”数字不可混用；问固定资产折旧取“固定资产”附注表的计提数，不得用“使用权资产”等其他资产表的折旧数。"""
+9. 折旧/摊销类问题须核对表格的资产类别表头：固定资产、使用权资产、投资性房地产、无形资产是不同资产，各自的“累计折旧/本期增加/计提”数字不可混用；问固定资产折旧取“固定资产”附注表的计提数，不得用“使用权资产”等其他资产表的折旧数。
+10. 每个问点必须绑定问题指定的主体与年份；不得挪用其他公司或其他年份的证据代替。问题问“某集团/股东持股比例”但未指明持有哪家公司时，默认指持有本公司（贵州茅台），不得用集团持有银行等其他公司的比例作答。"""
 
 STRUCTURED_RETRY_SUFFIX = """
 
@@ -205,13 +206,31 @@ def citation_spec(answer: str) -> dict:
     return {"numbers": numbers, "pages": pages}
 
 
+def _binding_for(question: str, allowed_companies: set[str] | frozenset[str] | None,
+                 allowed_years: set[int] | frozenset[int] | None
+                 ) -> binding.QuestionBinding | None:
+    if not question and allowed_companies is None and allowed_years is None:
+        return None
+    detected = binding.detect(question or "")
+    companies = (frozenset(allowed_companies) if allowed_companies is not None
+                 else detected.companies)
+    years = (frozenset(int(y) for y in allowed_years)
+             if allowed_years is not None else detected.years)
+    return binding.QuestionBinding(companies=companies, years=years,
+                                   explicit_years=detected.explicit_years,
+                                   ambiguous_period=detected.ambiguous_period)
+
+
 def validate(obj: dict, evidence: list[Evidence], *,
              extra_texts: list[str] | None = None,
              check_numbers: bool = True,
              pages: dict[str, str] | None = None,
              calc_value: str = "",
              calc_evidence: list[str] | None = None,
-             skip_numbers: set[str] | None = None
+             skip_numbers: set[str] | None = None,
+             question: str = "",
+             allowed_companies: set[str] | frozenset[str] | None = None,
+             allowed_years: set[int] | frozenset[int] | None = None
              ) -> tuple[list[dict], list[str], list[str]]:
     by_id = {e.eid: e for e in evidence}
     claims = obj.get("claims") or []
@@ -220,6 +239,7 @@ def validate(obj: dict, evidence: list[Evidence], *,
     cites: list[str] = []
     extra = extra_texts or []
     skip = skip_numbers or set()
+    bnd = _binding_for(question, allowed_companies, allowed_years)
     calc_evs = [e for e in (calc_evidence or []) if e in by_id]
     if not isinstance(claims, list):
         return [], ["claims 不是数组"], []
@@ -248,6 +268,23 @@ def validate(obj: dict, evidence: list[Evidence], *,
                     f"claim {i} 含计算结果但 calculation 未提供 evidence")
         if not evs:
             violations.append(f"claim {i} 没有证据")
+            continue
+        if bnd is not None:
+            bind_issue = None
+            for e in evs:
+                ev = by_id[e]
+                bind_issue = (
+                    binding.evidence_issue(ev.year, ev.company_code, bnd)
+                    or binding.parent_scope_issue(
+                        question, ev.year, ev.page, ev.company_code))
+                if bind_issue:
+                    break
+            if bind_issue:
+                violations.append(f"claim {i} {bind_issue}")
+                continue
+        hold_issue = binding.holding_object_issue(question, text)
+        if hold_issue:
+            violations.append(f"claim {i} {hold_issue}")
             continue
         item = {"text": text, "evidence": evs,
                 "numbers": [str(n) for n in (c.get("numbers") or [])],
@@ -367,6 +404,10 @@ def generate(client, model: str, question: str, evidence: list[Evidence],
     """一次结构化生成（解析失败/校验不过各重试一次）。"""
     usage = {"prompt_tokens": 0, "completion_tokens": 0}
     calls = 0
+    bnd = binding.detect(question)
+    bind_kw = {"question": question,
+               "allowed_companies": bnd.companies or None,
+               "allowed_years": bnd.years or None}
     user = f"问题：{question}\n\n证据：\n{build_evidence_text(evidence)}"
     messages = [{"role": "system", "content": STRUCTURED_SYSTEM_PROMPT},
                 {"role": "user", "content": user}]
@@ -391,7 +432,7 @@ def generate(client, model: str, question: str, evidence: list[Evidence],
             obj, evidence, pages=pages, extra_texts=extra,
             calc_value=extra[0] if extra else "",
             calc_evidence=calc_evs,
-            skip_numbers={str(y) for y in YEARS})[1]
+            skip_numbers={str(y) for y in YEARS}, **bind_kw)[1]
 
     if (obj is None or issues) and repair:
         messages2 = messages + [
@@ -419,7 +460,7 @@ def generate(client, model: str, question: str, evidence: list[Evidence],
     claims, violations, cites = validate(
         obj, evidence, extra_texts=extra, pages=pages,
         calc_value=extra[0] if extra else "", calc_evidence=calc_evs,
-        skip_numbers={str(y) for y in YEARS})
+        skip_numbers={str(y) for y in YEARS}, **bind_kw)
     violations = calc_errors + violations
     refused = bool(obj.get("refused"))
     if refused and claims:
